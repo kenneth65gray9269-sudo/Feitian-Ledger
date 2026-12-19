@@ -1206,12 +1206,30 @@ export function planSmartSend(
     const deductFromSend = reqUnits + rentalUnits > availUnits;
     if (deductFromSend) {
       if (reqUnits <= rentalUnits) {
+        if (feeMode === "auto" && hasNativeTrx) {
+          return {
+            ok: true,
+            coin,
+            feeCoin,
+            feeMethod: "native",
+            sameCoinFee: false,
+            deductFromSend: false,
+            requestedAmount,
+            netAmount: requestedAmount,
+            totalTokenDebit: requestedAmount,
+            nativeGasDebit: coin.fee,
+            fee: coin.fee,
+            feeSymbol: feeCoin.symbol,
+            feeBreakdown: "64,285 Energy · 345 Bandwidth (13.5 TRX Burn)",
+            tokenSpec,
+          };
+        }
         return {
           ok: false,
-          error: "insufficient_for_fee",
-          feeCoin: coin,
-          requiredFee: rentalFee,
-          availableFee: availToken,
+          error: "insufficient_gas",
+          feeCoin,
+          requiredFee: 6.446,
+          availableFee: normalizeCoinAmount(availTrx, feeCoin.decimals),
         };
       }
       const netAmount = fromScaledUnits(reqUnits - rentalUnits, coin.decimals);
@@ -1297,10 +1315,10 @@ export function planSmartSend(
       if (reqUnits <= tokenFeeUnits) {
         return {
           ok: false,
-          error: "insufficient_for_fee",
-          feeCoin: coin,
-          requiredFee: tokenFee,
-          availableFee: availToken,
+          error: "insufficient_gas",
+          feeCoin,
+          requiredFee: coin.fee,
+          availableFee: normalizeCoinAmount(availGas, feeCoin.decimals),
         };
       }
       const netAmount = fromScaledUnits(reqUnits - tokenFeeUnits, coin.decimals);

@@ -19,6 +19,12 @@ import { toast } from "sonner";
 
 function initialCoinFromUrl(): string {
   if (typeof window === "undefined") return "tether";
+  try {
+    const stored = sessionStorage.getItem("feitian-receive-coin")?.trim().toLowerCase() ?? "";
+    if (stored && COIN_BY_ID[stored]) return stored;
+  } catch {
+    /* ignore */
+  }
   const param = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
   if (param && COIN_BY_ID[param]) return param;
   return "tether";
@@ -51,6 +57,14 @@ export function WalletReceiveScreen() {
   const hasReqAmount = Number.isFinite(reqNum) && reqNum > 0;
   const qrValue = buildPaymentUri(coin, address, hasReqAmount ? reqNum : undefined);
   const chunks = splitChunks(address, 4);
+
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem("feitian-receive-coin");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     setVerifiedOnDevice(false);

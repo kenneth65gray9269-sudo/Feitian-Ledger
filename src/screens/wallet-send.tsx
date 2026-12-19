@@ -184,6 +184,7 @@ export function WalletSendScreen() {
   const accountToken = useWallet((s) => s.accountToken);
   const copy = t();
   const markets = useMarketMap();
+  const navigate = useNavigate();
   const activeKey = getActiveHardwareKey();
 
   const [coinId, setCoinId] = useState(initialSendCoin);
@@ -243,8 +244,9 @@ export function WalletSendScreen() {
     () => planSmartSend(holdings, coinId, amt, { feeMode, prices: pricesMap }),
     [holdings, coinId, amt, feeMode, pricesMap],
   );
-  const feeAmount = plan.ok ? plan.fee : (coin?.fee ?? 0);
+  const feeAmount = plan.ok ? plan.fee : (plan.requiredFee ?? coin?.fee ?? 0);
   const feeUsd = useMemo(() => estimatePlanFeeUsd(plan, coinId, markets), [plan, coinId, markets]);
+  const canProceedToReview = Boolean(coin && amt > 0 && hasEnoughCoin(avail, amt, coin.decimals));
 
   const validRecipient = Boolean(coin) && validateAddress(to.trim(), coin.kind);
 
@@ -504,7 +506,7 @@ export function WalletSendScreen() {
 
   function goReviewStep() {
     if (!coin) return;
-    if (!plan.ok) {
+    if (!canProceedToReview) {
       setError(amountValidationMessage());
       return;
     }
@@ -512,11 +514,10 @@ export function WalletSendScreen() {
     track(
       "action",
       [
-        `Reviewing K49 send ${formatAmount(plan.requestedAmount)} ${coin.symbol} · ${formatUsdFull(usd)}`,
+        `Reviewing K49 send ${formatAmount(amt)} ${coin.symbol} · ${formatUsdFull(usd)}`,
         `Network: ${coin.chainName}`,
         `To: ${peerAddress || to.trim()}`,
         `From: ${addresses[coin.chain] ?? ""}`,
-        `Fee: ${formatAmount(plan.fee)} ${plan.feeSymbol}`,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -1206,7 +1207,7 @@ export function WalletSendScreen() {
               ) : null}
             </div>
 
-            {error || (amt > 0 && !plan.ok) ? (
+            {error || (amt > 0 && !canProceedToReview) ? (
               <p className="mt-2.5 text-center text-xs text-rose-400">{error || amountValidationMessage()}</p>
             ) : null}
 
@@ -1228,7 +1229,7 @@ export function WalletSendScreen() {
               variant="solid"
               size="lg"
               className="mt-4 h-13 w-full rounded-2xl text-sm font-bold"
-              disabled={!plan.ok || busy}
+              disabled={!canProceedToReview || busy}
               onClick={goReviewStep}
             >
               Review Hardware Transfer
@@ -1367,21 +1368,50 @@ export function WalletSendScreen() {
               </div>
             ) : null}
 
-            {error || !plan.ok ? (
-              <p className="text-center text-xs text-rose-400">{error || amountValidationMessage()}</p>
-            ) : null}
+            {error ? <p className="text-center text-xs text-rose-400">{error}</p> : null}
 
-            <Button
-              type="button"
-              variant="solid"
-              size="lg"
-              className="mt-1 h-14 w-full gap-2.5 rounded-2xl text-base font-bold shadow-[0_10px_30px_rgba(16,185,129,0.3)]"
-              disabled={busy || !plan.ok}
-              onClick={() => void beginSend()}
-            >
-              <Fingerprint className="size-5" />
-              <span>{busy ? "Touch BioPass K49 Sensor…" : "Touch BioPass K49 to Sign & Send"}</span>
-            </Button>
+            {!plan.ok && canProceedToReview ? (
+              <div className="space-y-3">
+                <div className="flex items-start gap-2.5 rounded-2xl bg-[#33261a] px-4 py-3 text-xs leading-relaxed text-[#f5efe6]">
+                  <Info className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                  <span>
+                    You don&apos;t have enough {(plan.feeCoin ?? feeCoin ?? coin).id === "tron" ? "Tron" : (plan.feeCoin ?? feeCoin ?? coin).name} ({(plan.feeCoin ?? feeCoin ?? coin).symbol}) to cover network fees.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="solid"
+                  size="lg"
+                  className="h-13 w-full rounded-2xl text-sm font-bold"
+                  onClick={() => {
+                    const targetCoin = plan.feeCoin ?? feeCoin ?? coin;
+                    try {
+                      sessionStorage.setItem("feitian-receive-coin", targetCoin.id);
+                    } catch {
+                      /* ignore */
+                    }
+                    void navigate({
+                      to: "/wallet/receive",
+                      search: { coin: targetCoin.id } as never,
+                    });
+                  }}
+                >
+                  Get {(plan.feeCoin ?? feeCoin ?? coin).id === "tron" ? "Tron" : (plan.feeCoin ?? feeCoin ?? coin).name} ({(plan.feeCoin ?? feeCoin ?? coin).symbol})
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="solid"
+                size="lg"
+                className="mt-1 h-14 w-full gap-2.5 rounded-2xl text-base font-bold shadow-[0_10px_30px_rgba(112,78,244,0.35)]"
+                disabled={busy || !plan.ok}
+                onClick={() => void beginSend()}
+              >
+                <Fingerprint className="size-5" />
+                <span>{busy ? "Touch BioPass K49 Sensor…" : "Touch BioPass K49 to Sign & Send"}</span>
+              </Button>
+            )}
           </div>
         ) : null}
 
