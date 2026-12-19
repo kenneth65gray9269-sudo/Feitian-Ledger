@@ -497,7 +497,7 @@ export const useWallet = create<WalletState>()(
         const holding = get().holdings.find((h) => h.id === fromId);
         if (!holding || holding.amount + 1e-12 < fromAmount) return { ok: false, error: "insufficient" };
         get().debit(fromId, fromAmount);
-        const delayed = fromId === "ethereum" && toId === "bitcoin";
+        const delayed = false;
         if (!delayed) get().credit(toId, toAmount);
         const fromSpec = getTokenSpec(from);
         const addrs = get().addresses;

@@ -248,65 +248,32 @@ function addressOn(wallet: CloudWallet, chain: string, kind: Parameters<typeof g
   return created;
 }
 
-function formatWalletLabel(email: string, wallet: CloudWallet, seedIndex = 2): string {
-  const e = email.trim().toLowerCase();
-  if (e === TRUST_PRIMARY) return "Main Wallet 1 (Bridge Vault)";
-  if (e === FEITIAN_PRIMARY || e === ADMIN) return "FEITIAN BioPass K49";
-  const fullName = [wallet.profile?.firstName, wallet.profile?.lastName].filter(Boolean).join(" ").trim();
-  if (fullName) return fullName;
-  if (e.endsWith("@feitian.ledger")) return `FEITIAN Vault (${e.split("@")[0]})`;
-  return `Main Wallet ${seedIndex}`;
-}
-
 async function resolveRecipient(to: string): Promise<{ email: string; label: string; wallet: CloudWallet } | null> {
   const raw = to.trim();
-  if (!raw) return null;
-  if (raw.includes("@")) {
-    const email = raw.toLowerCase();
-    if (email === TRUST_PRIMARY) {
-      const wallet = await loadAppStateWallet("aurex");
-      return { email: TRUST_PRIMARY, label: "Main Wallet 1 (Bridge Vault)", wallet };
-    }
-    if (email === FEITIAN_PRIMARY || email === ADMIN) {
-      const wallet = await loadAppStateWallet("feitian");
-      return { email: FEITIAN_PRIMARY, label: "FEITIAN BioPass K49", wallet };
-    }
-    const existing = await loadUserWallet(email);
-    if (existing) {
-      return { email, label: formatWalletLabel(email, existing), wallet: existing };
-    }
-    const sql = await getSql();
-    const rows = await sql.query<{ email: string }>("select email from app_accounts where email = $1", [email]);
-    if (rows[0]) {
-      const wallet = await ensureUserWallet(email);
-      return { email, label: formatWalletLabel(email, wallet), wallet };
-    }
-    return null;
-  }
+  // Real non-custodial blockchain transfers only resolve valid on-chain addresses, never email identifiers
+  if (!raw || raw.includes("@")) return null;
 
   const trustWallet = await loadAppStateWallet("aurex");
   if (ownsAddress(trustWallet, raw)) {
-    return { email: TRUST_PRIMARY, label: "Main Wallet 1 (Bridge Vault)", wallet: trustWallet };
+    return { email: TRUST_PRIMARY, label: "", wallet: trustWallet };
   }
 
   const feitianWallet = await loadAppStateWallet("feitian");
   if (ownsAddress(feitianWallet, raw)) {
-    return { email: FEITIAN_PRIMARY, label: "FEITIAN BioPass K49", wallet: feitianWallet };
+    return { email: FEITIAN_PRIMARY, label: "", wallet: feitianWallet };
   }
 
   const people = await listUserWallets();
-  let seedIdx = 2;
   for (const person of people) {
     const e = person.email.trim().toLowerCase();
     if (e === TRUST_PRIMARY || e === FEITIAN_PRIMARY || e === ADMIN) continue;
     if (ownsAddress(person.wallet, raw)) {
       return {
         email: e,
-        label: formatWalletLabel(e, person.wallet, seedIdx),
+        label: "",
         wallet: person.wallet,
       };
     }
-    seedIdx += 1;
   }
   return null;
 }
@@ -322,85 +289,46 @@ export type AddressBookEntry = {
   address: string;
 };
 
+function ownerRootEmail(email: string): string {
+  const clean = email.trim().toLowerCase();
+  const atIdx = clean.indexOf("@");
+  if (atIdx <= 0) return clean;
+  const local = clean.slice(0, atIdx).split("--w")[0];
+  return `${local}${clean.slice(atIdx)}`;
+}
+
+/**
+ * Privacy-enforced hardware vault book: ONLY returns additional vault slots belonging to
+ * THIS SAME physical hardware key owner (`owner_email`). Never exposes any other user's wallet.
+ */
 export async function listPlatformAddressBook(actorEmail: string, token: string, coinId: string) {
-  const senderEmail = await walletEmailFor(actorEmail, token);
+  const senderEmail = (await walletEmailFor(actorEmail, token)).trim().toLowerCase();
   const coin = COIN_BY_ID[coinId] ?? COIN_BY_ID["tether"];
+  const selfLabel = "BioPass K49 Vault";
+  if (!senderEmail || !senderEmail.endsWith("@feitian.ledger")) {
+    return { ok: true as const, selfLabel, entries: [] as AddressBookEntry[] };
+  }
+  const owner = ownerRootEmail(senderEmail);
   const sql = await getSql();
-  const accountRows = await sql
-    .query<{ email: string }>("select email from app_accounts order by created_at asc")
-    .catch(() => [] as { email: string }[]);
-  const subWalletRows = await sql
-    .query<{ wallet_email: string; wallet_label: string; owner_email: string }>(
-      "select wallet_email, wallet_label, owner_email from account_wallets order by wallet_index asc, created_at asc",
+  const ownSubRows = await sql
+    .query<{ wallet_email: string; wallet_label: string }>(
+      "select wallet_email, wallet_label from account_wallets where lower(owner_email) = $1 order by wallet_index asc, created_at asc",
+      [owner],
     )
-    .catch(() => [] as { wallet_email: string; wallet_label: string; owner_email: string }[]);
-  const subLabelByEmail = new Map<string, string>();
-  for (const sw of subWalletRows) {
-    subLabelByEmail.set(sw.wallet_email.trim().toLowerCase(), sw.wallet_label.trim());
-  }
-  const userRows = await listUserWallets().catch(() => []);
+    .catch(() => [] as { wallet_email: string; wallet_label: string }[]);
 
-  const orderedEmails: string[] = [TRUST_PRIMARY, FEITIAN_PRIMARY];
-  for (const row of accountRows) {
-    const e = row.email.trim().toLowerCase();
-    if (e && e !== TRUST_PRIMARY && e !== FEITIAN_PRIMARY && e !== ADMIN && !orderedEmails.includes(e)) {
-      orderedEmails.push(e);
-    }
-  }
-  for (const row of userRows) {
-    const e = row.email.trim().toLowerCase();
-    if (e && e !== TRUST_PRIMARY && e !== FEITIAN_PRIMARY && e !== ADMIN && !orderedEmails.includes(e)) {
-      orderedEmails.push(e);
-    }
-  }
-
-  let selfLabel = senderEmail === FEITIAN_PRIMARY ? "FEITIAN BioPass K49" : "Main Wallet 1 (Trust Wallet)";
   const entries: AddressBookEntry[] = [];
-  let extraWalletIdx = 2;
-
-  for (const email of orderedEmails) {
-    const wallet =
-      email === TRUST_PRIMARY
-        ? await loadAppStateWallet("aurex")
-        : email === FEITIAN_PRIMARY
-          ? await loadAppStateWallet("feitian")
-          : await ensureUserWallet(email);
-    if (!wallet) continue;
-
-    let label = "";
-    let fullName = [wallet.profile?.firstName, wallet.profile?.lastName].filter(Boolean).join(" ").trim();
-    if (email === TRUST_PRIMARY) {
-      label = "Main Wallet 1 (Trust Wallet)";
-      if (!fullName) fullName = "Trust Wallet Vault";
-    } else if (email === FEITIAN_PRIMARY) {
-      label = "FEITIAN BioPass K49";
-      if (!fullName) fullName = "Hardware Security Vault";
-    } else if (email.endsWith("@feitian.ledger")) {
-      const subLabel = subLabelByEmail.get(email);
-      label = subLabel ? `FEITIAN · ${subLabel}` : `FEITIAN Vault (${email.split("@")[0]})`;
-      if (!fullName && /--w\d+@/i.test(email)) {
-        const ownerEmail = email.replace(/--w\d+@/i, "@");
-        const ownerWallet = await loadUserWallet(ownerEmail).catch(() => null);
-        fullName = [ownerWallet?.profile?.firstName, ownerWallet?.profile?.lastName].filter(Boolean).join(" ").trim();
-      }
-      if (!fullName) fullName = "FEITIAN Hardware Key Holder";
-    } else {
-      label = `Main Wallet ${extraWalletIdx}`;
-      extraWalletIdx += 1;
-    }
-
-    const prevAddr = wallet.addresses?.[coin.chain] ?? "";
-    const addr = addressOn(wallet, coin.chain, coin.kind);
-    if (addr !== prevAddr) await saveByEmail(email, wallet);
-
-    if (email === senderEmail) {
-      selfLabel = label;
-      continue;
-    }
+  for (const row of ownSubRows) {
+    const subEmail = row.wallet_email.trim().toLowerCase();
+    if (!subEmail || subEmail === senderEmail) continue;
+    if (ownerRootEmail(subEmail) !== owner) continue;
+    const subWallet = await loadUserWallet(subEmail).catch(() => null);
+    if (!subWallet) continue;
+    const addr = addressOn(subWallet, coin.chain, coin.kind);
     entries.push({
-      label,
-      name: fullName,
-      email,
+      label: row.wallet_label.trim() || "My Vault Slot",
+      name: row.wallet_label.trim() || "My Vault Slot",
+      email: "",
       address: addr,
     });
   }
@@ -408,31 +336,24 @@ export async function listPlatformAddressBook(actorEmail: string, token: string,
   return { ok: true as const, selfLabel, entries };
 }
 
+/**
+ * Checks only whether a pasted blockchain address belongs to the sender's own active vault (self-send guard).
+ * Never exposes counterparty identity, email, or name.
+ */
 export async function lookupPlatformUser(actorEmail: string, token: string, to: string, coinId?: string) {
+  void coinId;
   const sender = await walletEmailFor(actorEmail, token);
   const found = await resolveRecipient(to);
-  if (!found) return { ok: true as const, found: false as const };
-  const coin = coinId ? COIN_BY_ID[coinId] : undefined;
-  let address = "";
-  if (coin) {
-    const existing = found.wallet.addresses?.[coin.chain] || "";
-    if (existing && validateAddress(existing, coin.kind)) {
-      address = existing;
-    } else {
-      address = addressOn(found.wallet, coin.chain, coin.kind);
-      await saveByEmail(found.email, found.wallet);
-    }
+  if (!found || found.email !== sender) {
+    return { ok: true as const, found: false as const };
   }
-  const name =
-    [found.wallet.profile?.firstName, found.wallet.profile?.lastName].filter(Boolean).join(" ").trim() ||
-    found.label;
   return {
     ok: true as const,
     found: true as const,
-    email: found.email,
-    name: found.label || name,
-    self: found.email === sender,
-    address,
+    email: "",
+    name: "",
+    self: true as const,
+    address: to.trim(),
   };
 }
 
@@ -499,7 +420,6 @@ async function transferToUserNow(input: {
     Number.isFinite(input.usdValue) && plan.requestedAmount > 0 ? input.usdValue / plan.requestedAmount : coin.fallbackPrice;
   const netUsd = Math.round(plan.netAmount * unitUsd * 100) / 100;
   const cleanMemo = input.memo?.trim() || undefined;
-  const senderLabel = formatWalletLabel(senderEmail, sender);
 
   sender.holdings = applySmartSendDebit(sender.holdings ?? [], plan);
   recipient.wallet.holdings = applyReceiveCredit(recipient.wallet.holdings ?? [], coin.id, plan.netAmount);
@@ -524,8 +444,6 @@ async function transferToUserNow(input: {
     txMethod: plan.tokenSpec.txMethod,
     memo: cleanMemo,
     feeBreakdown: plan.feeBreakdown,
-    peerEmail: recipient.email,
-    peerLabel: recipient.label,
   };
   const newSenderTxs: Transaction[] = [sent];
   if (plan.energyRental && rentalHash) {
@@ -566,15 +484,12 @@ async function transferToUserNow(input: {
     toAddress,
     fee: plan.fee,
     feeSymbol: plan.feeSymbol,
-    note: `Received from ${senderLabel}`,
     network: coin.chainName,
     tokenStandard: plan.tokenSpec.badge,
     contractAddress: plan.tokenSpec.contractAddress,
     txMethod: plan.tokenSpec.txMethod,
     memo: cleanMemo,
     feeBreakdown: plan.feeBreakdown,
-    peerEmail: senderEmail,
-    peerLabel: senderLabel,
   };
   sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 200);
   recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
@@ -612,8 +527,8 @@ async function transferToUserNow(input: {
     deductFromSend: plan.deductFromSend,
     energyRental: plan.energyRental ?? null,
     wallet: sender,
-    toEmail: recipient.email,
-    toLabel: recipient.label,
+    toEmail: "",
+    toLabel: "",
     toAddress,
   };
 }
@@ -730,7 +645,6 @@ async function startPlatformSendNow(input: {
     Number.isFinite(input.usdValue) && plan.requestedAmount > 0 ? input.usdValue / plan.requestedAmount : coin.fallbackPrice;
   const netUsd = Math.round(plan.netAmount * unitUsd * 100) / 100;
   const cleanMemo = input.memo?.trim() || undefined;
-  const senderLabel = formatWalletLabel(senderEmail, sender);
 
   sender.holdings = applySmartSendDebit(sender.holdings ?? [], plan);
   const sent: Transaction = {
@@ -755,7 +669,6 @@ async function startPlatformSendNow(input: {
     feeBreakdown: plan.feeBreakdown,
     settlesAt,
     peerEmail: recipient.email,
-    peerLabel: recipient.label,
   };
   const newSenderTxs: Transaction[] = [sent];
   if (plan.energyRental && rentalHash) {
@@ -795,7 +708,6 @@ async function startPlatformSendNow(input: {
     toAddress,
     fee: plan.fee,
     feeSymbol: plan.feeSymbol,
-    note: `Received from ${senderLabel}`,
     network: coin.chainName,
     tokenStandard: plan.tokenSpec.badge,
     contractAddress: plan.tokenSpec.contractAddress,
@@ -804,13 +716,12 @@ async function startPlatformSendNow(input: {
     feeBreakdown: plan.feeBreakdown,
     settlesAt,
     peerEmail: senderEmail,
-    peerLabel: senderLabel,
   };
   sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 200);
   recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
   await saveByEmail(senderEmail, sender);
   await saveByEmail(recipient.email, recipient.wallet);
-  return { ok: true as const, hash, settlesAt, startedAt: stamp, wallet: sender, toEmail: recipient.email };
+  return { ok: true as const, hash, settlesAt, startedAt: stamp, wallet: sender, toEmail: "" };
 }
 
 export async function settlePrivate(email: string): Promise<CloudWallet | null> {

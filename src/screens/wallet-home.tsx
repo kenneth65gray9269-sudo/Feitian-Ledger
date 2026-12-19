@@ -847,11 +847,9 @@ export function WalletHomeScreen() {
                                 </span>
                               </div>
                               <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
-                                {tx.peerLabel
-                                  ? tx.peerLabel
-                                  : peerAddr
-                                    ? shortAddress(peerAddr, 6, 4)
-                                    : tx.network || tx.symbol}
+                                {peerAddr
+                                  ? shortAddress(peerAddr, 6, 4)
+                                  : tx.network || tx.symbol}
                               </p>
                             </div>
                           </button>

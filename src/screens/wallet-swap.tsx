@@ -59,7 +59,6 @@ export function WalletSwapScreen() {
   const usd = pay * fromPx;
   const receive = toPx > 0 ? (usd * (1 - feeRate)) / toPx : 0;
   const rate = fromPx && toPx ? fromPx / toPx : 0;
-  const ethToBtc = fromId === "ethereum" && toId === "bitcoin";
   const pendingSwaps = transactions.filter(
     (tx) => tx.type === "swap" && tx.status === "pending" && tx.coinId === "ethereum" && tx.toCoinId === "bitcoin",
   );
@@ -128,7 +127,7 @@ export function WalletSwapScreen() {
         `For ${formatAmount(receive)} ${to?.symbol ?? ""}`,
         `From: ${from?.chainName ?? ""} ${addresses[from?.chain ?? ""] ?? ""}`.trim(),
         `To: ${to?.chainName ?? ""} ${addresses[to?.chain ?? ""] ?? ""}`.trim(),
-        res.tx.status === "pending" ? "Settles in 21 days" : "Settled now",
+        res.tx.status === "pending" ? "Pending confirmation" : "Settled now",
       ].join("\n"),
     );
     setHash(res.tx.hash);
@@ -254,12 +253,6 @@ export function WalletSwapScreen() {
               </div>
             </dl>
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-            {ethToBtc ? (
-              <p className="mt-4 text-sm text-muted">
-                Ethereum to Bitcoin takes 21 real days. This applies to one token or the full balance. Bitcoin is added
-                only when the timer reaches zero.
-              </p>
-            ) : null}
             {pendingSwaps.length ? (
               <div className="mt-4 space-y-2">
                 {pendingSwaps.map((tx) => (
@@ -283,7 +276,7 @@ export function WalletSwapScreen() {
           <div className="mt-10 flex flex-col items-center text-center">
             <h2 className="font-display text-xl font-semibold">Swap in progress</h2>
             <p className="mt-2 max-w-xs text-sm text-muted">
-              Ethereum is locked now. Bitcoin is credited after 21 real days, counted from the moment you confirmed.
+              Cross-chain atomic swap settlement is in progress on-chain.
             </p>
             <p className="mt-6 font-mono text-3xl tabular">
               {formatDuration((activePending?.settlesAt ?? now + ETH_BTC_SWAP_MS) - now)}

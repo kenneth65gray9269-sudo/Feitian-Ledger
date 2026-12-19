@@ -37,17 +37,24 @@ export function WelcomeScreen() {
   const navigate = useNavigate();
   const authenticated = useWallet((s) => s.hydrated && s.authenticated);
   const role = useWallet((s) => s.role);
-  const activeKey = getActiveHardwareKey();
-  const originCheck = checkWebAuthnOrigin();
+  const [mounted, setMounted] = useState(false);
+  const activeKey = mounted ? getActiveHardwareKey() : null;
+  const originCheck = mounted ? checkWebAuthnOrigin() : { ok: true };
 
   const [busyMode, setBusyMode] = useState<"" | "create" | "enroll_fp" | "verify_fp" | "unlock">("");
   const [error, setError] = useState("");
   const [deviceState, setDeviceState] = useState<"ready" | "waiting" | "verified" | "error">("ready");
-  const [fingerprintPendingKey, setFingerprintPendingKey] = useState<string>(
-    activeKey && !activeKey.uvVerified ? activeKey.credentialId : "",
-  );
+  const [fingerprintPendingKey, setFingerprintPendingKey] = useState<string>("");
   const [fpScans, setFpScans] = useState<number>(0);
   const [customWalletLabel, setCustomWalletLabel] = useState<string>("");
+
+  useEffect(() => {
+    setMounted(true);
+    const key = getActiveHardwareKey();
+    if (key && !key.uvVerified) {
+      setFingerprintPendingKey(key.credentialId);
+    }
+  }, []);
 
   useEffect(() => {
     try {

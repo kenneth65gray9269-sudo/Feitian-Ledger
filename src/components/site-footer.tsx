@@ -13,7 +13,7 @@ export function SiteFooter() {
           <LogoWord />
           <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted">{site.tagline}</p>
           <p className="mt-2 font-mono text-[11px] text-primary/80">
-            FEITIAN BioPass FIDO2 K49 · Live Hardware Settlement Bridge
+            FEITIAN BioPass FIDO2 K49 · Biometric Hardware Enclave
           </p>
         </div>
         <div>
@@ -36,14 +36,6 @@ export function SiteFooter() {
             <Link to="/login" className="text-muted hover:text-foreground">
               Connect BioPass K49
             </Link>
-            <a
-              href="http://34.72.254.53/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-muted hover:text-foreground"
-            >
-              External Bridge Vault
-            </a>
           </div>
         </div>
       </div>

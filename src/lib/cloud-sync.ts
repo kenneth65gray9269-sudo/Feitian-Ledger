@@ -56,11 +56,9 @@ function notifyNewReceives(txs: Transaction[] | undefined) {
     if (tx.note === "Perps Margin Withdrawal") continue;
     if (now - tx.timestamp > 5 * 60 * 1000) continue;
     const title = `Received ${formatAmount(tx.amount)} ${tx.symbol}`;
-    const desc = tx.peerLabel
-      ? `From ${tx.peerLabel}`
-      : tx.fromAddress
-        ? `From ${shortAddress(tx.fromAddress, 8, 6)}`
-        : "Incoming transfer";
+    const desc = tx.fromAddress
+      ? `From ${shortAddress(tx.fromAddress, 8, 6)}`
+      : "Incoming transfer";
     toast.success(title, { description: desc });
     useBroadcastBanner.getState().trigger(
       {

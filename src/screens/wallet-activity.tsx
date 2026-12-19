@@ -219,8 +219,7 @@ export function WalletActivityScreen() {
                               ) : null}
                             </div>
                             <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
-                              {tx.peerLabel ? `${tx.peerLabel} · ` : ""}
-                              {addrLine || "Enclave execution"}
+                              {addrLine || tx.network || coin?.chainName || "Enclave execution"}
                               {tx.hash ? ` · TxID ${shortAddress(tx.hash, 8, 6)}` : ""}
                             </p>
                           </div>

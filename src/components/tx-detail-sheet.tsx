@@ -202,15 +202,6 @@ export function TransactionDetailSheet({
                 </div>
               </div>
 
-              {tx.peerLabel ? (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-zinc-400">
-                    {tx.type === "receive" ? "From wallet" : "Recipient wallet"}
-                  </span>
-                  <span className="font-semibold text-[#05d18c]">{tx.peerLabel}</span>
-                </div>
-              ) : null}
-
               {counterparty ? (
                 <div className="flex items-start justify-between gap-4">
                   <span className="shrink-0 text-zinc-400">
