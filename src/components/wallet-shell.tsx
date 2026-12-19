@@ -1,24 +1,27 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
-  BarChart3,
   Cpu,
   CreditCard,
   Eye,
   EyeOff,
   Fingerprint,
+  Home,
   Infinity as InfinityIcon,
-  LayoutGrid,
   LogOut,
+  PieChart,
+  Plus,
   QrCode,
   RefreshCw,
+  Settings,
   ShieldCheck,
   SlidersHorizontal,
   User,
+  X,
 } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { CoinIcon } from "@/components/coin-icon";
@@ -61,6 +64,7 @@ export function WalletShell({
   const activeKey = getActiveHardwareKey();
   const broadcastBanner = useBroadcastBanner((s) => s.active);
   const dismissBroadcast = useBroadcastBanner((s) => s.dismiss);
+  const [fabOpen, setFabOpen] = useState(false);
 
   const btcPx = usdPrice("bitcoin", markets["bitcoin"]?.price);
   const ethPx = usdPrice("ethereum", markets["ethereum"]?.price);
@@ -76,64 +80,64 @@ export function WalletShell({
 
   const navGroups = [
     {
-      heading: "VAULT OPERATIONS",
+      heading: "PORTFOLIO & TRANSFERS",
       items: [
         {
           to: "/wallet",
-          icon: LayoutGrid,
-          label: "Vault Command Deck",
+          icon: Home,
+          label: "Home Portfolio",
           match: (p: string) => p === "/wallet" || p === "/wallet/",
         },
         {
           to: "/wallet/send",
           icon: ArrowUpRight,
-          label: "Clear-Sign Transfer",
+          label: "Send (K49 Clear-Sign)",
           match: (p: string) => p.startsWith("/wallet/send"),
         },
         {
           to: "/wallet/receive",
           icon: ArrowDownLeft,
-          label: "Cold Receive & QR",
+          label: "Receive & Cold QR",
           match: (p: string) => p.startsWith("/wallet/receive"),
         },
         {
           to: "/wallet/swap",
           icon: RefreshCw,
-          label: "Atomic DEX Swap",
+          label: "Atomic Swap",
           match: (p: string) => p.startsWith("/wallet/swap"),
         },
         {
           to: "/wallet/buy",
           icon: CreditCard,
-          label: "Fiat On-Ramp",
+          label: "Price Dial & Buy",
           match: (p: string) => p.startsWith("/wallet/buy"),
         },
       ],
     },
     {
-      heading: "MARKETS & DERIVATIVES",
+      heading: "MARKETS & PERPS",
       items: [
         {
           to: "/wallet/markets",
-          icon: BarChart3,
-          label: "Market Intelligence",
+          icon: PieChart,
+          label: "Live Market Trends",
           match: (p: string) => p.startsWith("/wallet/markets"),
         },
         {
           to: "/wallet/perps",
           icon: InfinityIcon,
-          label: "Perpetuals Desk",
+          label: "Perpetuals (50×)",
           match: (p: string) => p.startsWith("/wallet/perps"),
         },
       ],
     },
     {
-      heading: "AUDIT & ENCLAVE",
+      heading: "HARDWARE & IDENTITY",
       items: [
         {
           to: "/wallet/activity",
           icon: Activity,
-          label: "On-Chain Audit Log",
+          label: "Transaction History",
           match: (p: string) => p.startsWith("/wallet/activity"),
         },
         {
@@ -145,31 +149,30 @@ export function WalletShell({
         {
           to: "/wallet/profile",
           icon: User,
-          label: "Holder Identity & KYC",
+          label: "Identity & KYC",
           match: (p: string) => p.startsWith("/wallet/profile"),
         },
         {
           to: "/wallet/settings",
           icon: Fingerprint,
-          label: "K49 Enclave & Keys",
+          label: "BioPass K49 & Keys",
           match: (p: string) => p.startsWith("/wallet/settings"),
         },
       ],
     },
   ];
 
-  const mobileDock = [
-    { to: "/wallet", icon: LayoutGrid, label: "Vault", match: (p: string) => p === "/wallet" || p === "/wallet/" },
-    { to: "/wallet/send", icon: ArrowUpRight, label: "Sign", match: (p: string) => p.startsWith("/wallet/send") },
-    { to: "/wallet/receive", icon: ArrowDownLeft, label: "Receive", match: (p: string) => p.startsWith("/wallet/receive") },
-    { to: "/wallet/markets", icon: BarChart3, label: "Markets", match: (p: string) => p.startsWith("/wallet/markets") },
-    { to: "/wallet/perps", icon: InfinityIcon, label: "Perps", match: (p: string) => p.startsWith("/wallet/perps") },
-    { to: "/wallet/activity", icon: Activity, label: "Ledger", match: (p: string) => p.startsWith("/wallet/activity") },
-    { to: "/wallet/settings", icon: Fingerprint, label: "K49", match: (p: string) => p.startsWith("/wallet/settings") },
-  ];
+  const quickFabActions = [
+    { to: "/wallet/send", icon: ArrowUpRight, label: "Send", sub: "K49 Clear-Sign", color: "bg-[#704ef4]" },
+    { to: "/wallet/receive", icon: ArrowDownLeft, label: "Receive", sub: "Cold Vault QR", color: "bg-[#393a65]" },
+    { to: "/wallet/swap", icon: RefreshCw, label: "Swap", sub: "Instant DEX", color: "bg-[#393a65]" },
+    { to: "/wallet/buy", icon: CreditCard, label: "Price Dial", sub: "Buy Crypto", color: "bg-[#704ef4]" },
+    { to: "/wallet/perps", icon: InfinityIcon, label: "Perps", sub: "Up to 50×", color: "bg-[#393a65]" },
+    { to: "/wallet/activity", icon: Activity, label: "Activity", sub: "Block Explorer", color: "bg-[#393a65]" },
+  ] as const;
 
   return (
-    <div className="hardware-grid min-h-dvh bg-[#05080d] text-foreground">
+    <div className="min-h-dvh bg-[#1d1b32] text-white">
       <AlertScheduler />
       <SendSettler />
 
@@ -178,7 +181,7 @@ export function WalletShell({
           <button
             type="button"
             onClick={dismissBroadcast}
-            className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-500/40 bg-[#09121d]/95 px-4 py-3 text-left text-white shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all"
+            className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-[#704ef4]/50 bg-[#211e41]/95 px-4 py-3 text-left text-white shadow-[0_20px_50px_rgba(8,6,20,0.85)] backdrop-blur-md transition-all"
           >
             <CoinIcon id={broadcastBanner.coinId} symbol={broadcastBanner.symbol} size={28} />
             <div>
@@ -186,7 +189,7 @@ export function WalletShell({
                 {broadcastBanner.direction === "received" ? "Vault Deposit +" : "K49 Signed -"}
                 {formatAmount(broadcastBanner.amount, 8)} {broadcastBanner.symbol}
               </p>
-              <p className="font-mono text-[10px] text-emerald-400">
+              <p className="font-mono text-[10px] text-[#45e3c8]">
                 {broadcastBanner.direction === "received"
                   ? "On-Chain Settlement Confirmed in Hardware Vault"
                   : "Attested by FEITIAN BioPass FIDO2 K49 · Confirmed"}
@@ -200,48 +203,47 @@ export function WalletShell({
         <div className="min-h-dvh">{children}</div>
       ) : (
         <div className="mx-auto flex min-h-dvh w-full max-w-[1440px]">
-          {/* LEFT ENTERPRISE HARDWARE WORKSTATION RAIL (Desktop lg+) */}
-          <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-emerald-500/15 bg-[#070b12]/95 lg:flex">
+          {/* DESKTOP SIDEBAR RAIL (lg+) — Royal Violet Figma Theme */}
+          <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-white/8 bg-[#17152a]/95 lg:flex">
             <div className="flex h-16 items-center gap-3 border-b border-white/8 px-5">
               <Link to="/wallet" className="flex items-center gap-3">
                 <LogoMark size={30} />
                 <div>
-                  <p className="font-display text-xs font-bold tracking-[0.14em] text-white uppercase">
-                    FEITIAN LEDGER
+                  <p className="font-display text-xs font-bold tracking-[0.1em] text-white uppercase">
+                    FEITIAN VAULT
                   </p>
-                  <p className="font-mono text-[10px] text-emerald-400">HSM WORKSTATION v4.9</p>
+                  <p className="font-mono text-[10px] text-[#9e86ff]">BIOPASS FIDO2 K49</p>
                 </div>
               </Link>
             </div>
 
-            {/* Embedded BioPass K49 Hardware Status Module */}
-            <div className="mx-3.5 mt-3.5 rounded-xl border border-emerald-500/25 bg-gradient-to-b from-[#0d1724] to-[#080d15] p-3">
+            {/* Hardware Status Pill */}
+            <div className="figma-surface mx-3.5 mt-3.5 rounded-2xl p-3.5">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold text-emerald-400">
-                  <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  ENCLAVE ACTIVE
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#45e3c8]">
+                  <span className="size-1.5 rounded-full bg-[#45e3c8] animate-pulse" />
+                  K49 CONNECTED
                 </span>
-                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                <span className="rounded-full bg-[#704ef4]/25 px-2 py-0.5 font-mono text-[9px] font-semibold text-[#cbbcff]">
                   CTAP2.1
                 </span>
               </div>
-              <p className="mt-1.5 truncate font-display text-xs font-bold text-white">
+              <p className="mt-1.5 truncate font-display text-xs font-semibold text-white">
                 {activeKey?.keyLabel || "FEITIAN BioPass K49"}
               </p>
-              <div className="mt-2 flex items-center justify-between border-t border-white/8 pt-2 font-mono text-[10px] text-muted">
+              <div className="mt-2 flex items-center justify-between border-t border-white/8 pt-2 font-mono text-[10px] text-[#a7a7a7]">
                 <span>USB-C / NFC</span>
                 <span>SIG #{activeKey?.signCount ?? 0}</span>
               </div>
             </div>
 
-            {/* Categorized Command Navigation */}
             <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
               {navGroups.map((group) => (
                 <div key={group.heading}>
-                  <p className="mb-1.5 px-2.5 font-mono text-[9px] font-bold tracking-[0.16em] text-slate-500 uppercase">
+                  <p className="mb-1.5 px-2.5 text-[10px] font-semibold tracking-wider text-[#a7a7a7]/70 uppercase">
                     {group.heading}
                   </p>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     {group.items.map((item) => {
                       const active = item.match(path);
                       return (
@@ -249,13 +251,13 @@ export function WalletShell({
                           key={item.to}
                           to={item.to}
                           className={cn(
-                            "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all",
+                            "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition-all",
                             active
-                              ? "border border-emerald-500/35 bg-emerald-500/14 text-emerald-300 shadow-[inset_2px_0_0_#10b981]"
-                              : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-white",
+                              ? "bg-[#704ef4] text-white shadow-[0_8px_22px_rgba(112,78,244,0.45)]"
+                              : "text-[#a7a7a7] hover:bg-[#211e41] hover:text-white",
                           )}
                         >
-                          <item.icon className={cn("size-4 shrink-0", active ? "text-emerald-400" : "text-slate-500")} />
+                          <item.icon className={cn("size-4 shrink-0", active ? "text-white" : "text-[#a7a7a7]")} />
                           <span className="truncate">{item.label}</span>
                         </Link>
                       );
@@ -266,12 +268,12 @@ export function WalletShell({
 
               {role === "admin" && hasAdminProof() ? (
                 <div>
-                  <p className="mb-1.5 px-2.5 font-mono text-[9px] font-bold tracking-[0.16em] text-amber-400/80 uppercase">
+                  <p className="mb-1.5 px-2.5 text-[10px] font-semibold tracking-wider text-amber-300/80 uppercase">
                     ADMINISTRATION
                   </p>
                   <Link
                     to="/studio"
-                    className="flex items-center gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20"
+                    className="flex items-center gap-2.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
                   >
                     <SlidersHorizontal className="size-4 shrink-0" />
                     <span>Control Studio</span>
@@ -280,13 +282,12 @@ export function WalletShell({
               ) : null}
             </nav>
 
-            {/* Enclave Isolation Footer */}
             <div className="border-t border-white/8 p-3.5">
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-white/6 bg-[#05080d] px-3 py-2">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#211e41] px-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Cpu className="size-3.5 shrink-0 text-emerald-400" />
-                  <span className="truncate font-mono text-[10px] text-slate-400">
-                    {accountEmail || "CC EAL6+ Secure Element"}
+                  <Cpu className="size-3.5 shrink-0 text-[#9e86ff]" />
+                  <span className="truncate font-mono text-[10px] text-[#a7a7a7]">
+                    {accountEmail || "CC EAL6+ Enclave"}
                   </span>
                 </div>
                 <button
@@ -296,7 +297,7 @@ export function WalletShell({
                     void navigate({ to: "/login" });
                   }}
                   title="Lock & Disconnect Key"
-                  className="text-slate-400 hover:text-rose-400"
+                  className="text-[#a7a7a7] hover:text-rose-400"
                 >
                   <LogOut className="size-3.5" />
                 </button>
@@ -304,16 +305,23 @@ export function WalletShell({
             </div>
           </aside>
 
-          {/* MAIN WORKSTATION DECK */}
-          <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-8">
-            {/* Top Hardware Telemetry Header Bar */}
-            <header className="sticky top-[var(--safe-top)] z-20 flex h-16 items-center justify-between gap-3 border-b border-white/8 bg-[#060a10]/95 px-4 backdrop-blur-md lg:px-7">
+          {/* MAIN CONTENT AREA */}
+          <div className="flex min-w-0 flex-1 flex-col pb-28 lg:pb-10">
+            {/* Top Bar (Clean subpage header or compact desktop status bar) */}
+            <header
+              className={cn(
+                "sticky top-[var(--safe-top)] z-20 flex h-15 items-center justify-between gap-3 px-4 backdrop-blur-md lg:px-7",
+                home
+                  ? "border-b border-white/6 bg-[#1d1b32]/85"
+                  : "border-b border-white/8 bg-[#1d1b32]/95",
+              )}
+            >
               <div className="flex min-w-0 items-center gap-3">
                 {!home ? (
                   <button
                     type="button"
                     onClick={goBack}
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#0c131f] text-foreground hover:border-emerald-500/40"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#211e41] text-white shadow-[inset_0_2px_14px_rgba(54,50,90,0.8)] hover:bg-[#2b2752]"
                     aria-label="Back"
                   >
                     <ArrowLeft className="size-4" />
@@ -321,49 +329,48 @@ export function WalletShell({
                 ) : (
                   <Link to="/wallet" className="flex items-center gap-2 lg:hidden">
                     <LogoMark size={28} />
+                    <span className="font-display text-xs font-semibold tracking-wide text-white">
+                      FEITIAN
+                    </span>
                   </Link>
                 )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="hidden font-mono text-[10px] font-semibold tracking-wider text-slate-500 uppercase sm:inline">
-                      ENCLAVE //
-                    </span>
-                    <h1 className="truncate font-display text-sm font-bold tracking-tight text-white sm:text-base">
-                      {title || "VAULT COMMAND DECK"}
-                    </h1>
-                  </div>
-                  <p className="truncate font-mono text-[10px] text-emerald-400">
-                    {activeKey?.keyLabel || "BioPass FIDO2 K49"} · FIDO2 Hardware Isolation
-                  </p>
-                </div>
+                {!home && title ? (
+                  <h1 className="truncate font-display text-base font-semibold text-white">
+                    {title}
+                  </h1>
+                ) : (
+                  <span className="hidden truncate font-mono text-[11px] text-[#a7a7a7] lg:inline">
+                    {activeKey?.keyLabel || "BioPass FIDO2 K49"} · Hardware Cold Vault
+                  </span>
+                )}
               </div>
 
-              {/* Center/Right Live Network & Sync Telemetry */}
               <div className="flex items-center gap-2">
-                <div className="hidden items-center gap-2 rounded-lg border border-white/8 bg-[#0b111b] px-3 py-1.5 font-mono text-[11px] xl:flex">
-                  <span className="text-slate-400">BTC</span>
+                <div className="hidden items-center gap-2 rounded-full bg-[#211e41] px-3.5 py-1.5 font-mono text-[11px] shadow-[inset_0_2px_14px_rgba(54,50,90,0.7)] xl:flex">
+                  <span className="size-1.5 rounded-full bg-[#45e3c8] animate-pulse" />
+                  <span className="text-[#a7a7a7]">BTC</span>
                   <span className="font-semibold text-white tabular">{formatUsdFull(btcPx)}</span>
-                  <span className="text-slate-600">|</span>
-                  <span className="text-slate-400">ETH</span>
+                  <span className="text-white/20">|</span>
+                  <span className="text-[#a7a7a7]">ETH</span>
                   <span className="font-semibold text-white tabular">{formatUsdFull(ethPx)}</span>
                 </div>
 
                 <span
                   className={cn(
-                    "hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-semibold sm:inline-flex",
+                    "hidden items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-[10px] font-semibold sm:inline-flex",
                     cloudPhase === "local"
-                      ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+                      ? "bg-amber-500/15 text-amber-300"
+                      : "bg-[#211e41] text-[#45e3c8]",
                   )}
                 >
                   <ShieldCheck className="size-3.5" />
-                  <span>{cloudPhase === "local" ? "LOCAL CACHE" : "LEDGER SYNCED"}</span>
+                  <span>{cloudPhase === "local" ? "LOCAL" : "LIVE SYNC"}</span>
                 </span>
 
                 {role === "admin" && hasAdminProof() ? (
                   <Link
                     to="/studio"
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 font-mono text-[10px] font-bold text-amber-300 hover:bg-amber-500/25 lg:hidden"
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-200 lg:hidden"
                   >
                     <SlidersHorizontal className="size-3" />
                     <span>Studio</span>
@@ -372,8 +379,8 @@ export function WalletShell({
 
                 <Link
                   to="/qr-bridge"
-                  title="Web3 QR Desktop Bridge"
-                  className="inline-flex size-9 items-center justify-center rounded-lg border border-white/10 bg-[#0c131f] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
+                  title="Web3 QR Bridge"
+                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#211e41] text-[#d3ceff] hover:bg-[#2b2752] hover:text-white"
                 >
                   <QrCode className="size-4" />
                 </Link>
@@ -381,7 +388,7 @@ export function WalletShell({
                 <button
                   type="button"
                   onClick={toggleHide}
-                  className="inline-flex size-9 items-center justify-center rounded-lg border border-white/10 bg-[#0c131f] text-slate-300 hover:border-emerald-500/40 hover:text-white"
+                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#211e41] text-[#d3ceff] hover:bg-[#2b2752] hover:text-white"
                   aria-label={hide ? "Show balances" : "Hide balances"}
                 >
                   {hide ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
@@ -389,8 +396,8 @@ export function WalletShell({
 
                 <Link
                   to="/wallet/profile"
-                  title="Holder Identity & Occupation"
-                  className="inline-flex size-9 items-center justify-center overflow-hidden rounded-lg border border-emerald-500/30 bg-[#0c131f] text-emerald-300 hover:border-emerald-400"
+                  title="Identity & KYC"
+                  className="inline-flex size-9 items-center justify-center overflow-hidden rounded-full border border-[#704ef4]/45 bg-[#211e41] text-[#d3ceff]"
                 >
                   {profile.avatarUrl || profile.footballer?.imageUrl ? (
                     <img
@@ -410,7 +417,7 @@ export function WalletShell({
                     void navigate({ to: "/login" });
                   }}
                   title="Disconnect Security Key"
-                  className="inline-flex size-9 items-center justify-center rounded-lg border border-white/10 bg-[#0c131f] text-slate-400 hover:border-rose-500/40 hover:text-rose-400 lg:hidden"
+                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#211e41] text-[#a7a7a7] hover:text-rose-400 lg:hidden"
                 >
                   <LogOut className="size-4" />
                 </button>
@@ -420,27 +427,135 @@ export function WalletShell({
             <main className="mx-auto w-full max-w-[1220px] flex-1">{children}</main>
           </div>
 
-          {/* MOBILE / TABLET HARDWARE COMMAND BAR (Hidden on lg+ desktop workstation) */}
-          <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-500/20 bg-[#060a10]/95 px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xl lg:hidden">
-            <div className="mx-auto grid max-w-xl grid-cols-7 gap-1">
-              {mobileDock.map((item) => {
-                const active = item.match(path);
-                return (
+          {/* QUICK ACTION SHEET TRIGGERED BY FIGMA CENTER '+' ORB */}
+          {fabOpen ? (
+            <div
+              className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 px-4 pb-28 backdrop-blur-xs lg:hidden"
+              onClick={() => setFabOpen(false)}
+            >
+              <div
+                className="figma-surface w-full max-w-sm rounded-3xl p-4 shadow-[0_24px_70px_rgba(0,0,0,0.75)]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <p className="text-sm font-semibold text-white">Hardware Vault Operations</p>
+                  <button
+                    type="button"
+                    onClick={() => setFabOpen(false)}
+                    className="rounded-full bg-[#1d1b32] p-1 text-[#a7a7a7] hover:text-white"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {quickFabActions.map((act) => (
+                    <Link
+                      key={act.to}
+                      to={act.to}
+                      onClick={() => setFabOpen(false)}
+                      className="flex flex-col items-center rounded-2xl bg-[#1d1b32]/90 p-3 text-center transition-transform hover:scale-[1.02]"
+                    >
+                      <span
+                        className={cn(
+                          "flex size-10 items-center justify-center rounded-full text-white shadow-[0_6px_18px_rgba(112,78,244,0.35)]",
+                          act.color,
+                        )}
+                      >
+                        <act.icon className="size-4" />
+                      </span>
+                      <span className="mt-2 text-xs font-semibold text-white">{act.label}</span>
+                      <span className="mt-0.5 text-[10px] text-[#a7a7a7]">{act.sub}</span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* FIGMA SCULPTED CURVED WAVE BOTTOM NAVIGATION BAR + GLOWING '+' ORB (Mobile/Tablet < lg) */}
+          <nav
+            aria-label="Mobile navigation"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center pb-[env(safe-area-inset-bottom)] lg:hidden"
+          >
+            <div className="pointer-events-auto relative h-[96px] w-full max-w-md">
+              {/* Exact Figma Vector 12 Wave Background */}
+              <img
+                src="/figma/nav-wave.svg"
+                alt=""
+                width={375}
+                height={100}
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[86px] w-full select-none drop-shadow-[0_-10px_28px_rgba(10,8,24,0.65)]"
+              />
+
+              {/* Center Glowing Violet '+' Orb (Figma node 0:71) */}
+              <button
+                type="button"
+                onClick={() => setFabOpen((v) => !v)}
+                aria-label="Open quick actions"
+                className={cn(
+                  "absolute top-0 left-1/2 flex size-[60px] -translate-x-1/2 items-center justify-center rounded-full bg-gradient-to-tr from-[#6342e8] via-[#704ef4] to-[#9b7dff] text-white shadow-[0_0_32px_rgba(112,78,244,0.9)] transition-transform active:scale-95",
+                  fabOpen && "rotate-45",
+                )}
+              >
+                <Plus className="size-7" strokeWidth={2.2} />
+              </button>
+
+              {/* 4 Symmetric Icon Slots Matching Figma 0:62 (Home, Portfolio/Markets | Settings, Profile) */}
+              <div className="absolute inset-x-0 bottom-0 flex h-[64px] items-center justify-between px-8">
+                <div className="flex items-center gap-11">
                   <Link
-                    key={item.to}
-                    to={item.to}
+                    to="/wallet"
+                    aria-label="Home"
                     className={cn(
-                      "flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 font-mono text-[9px] font-semibold transition-colors",
-                      active
-                        ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                        : "text-slate-400 hover:text-white",
+                      "flex flex-col items-center justify-center transition-colors",
+                      isHome ? "text-white" : "text-[#a7a7a7] hover:text-white",
                     )}
                   >
-                    <item.icon className="size-3.5" />
-                    <span>{item.label}</span>
+                    <Home className={cn("size-5", isHome && "fill-white")} />
                   </Link>
-                );
-              })}
+                  <Link
+                    to="/wallet/markets"
+                    aria-label="Markets & Trends"
+                    className={cn(
+                      "flex flex-col items-center justify-center transition-colors",
+                      path.startsWith("/wallet/markets") || path.startsWith("/wallet/buy")
+                        ? "text-white"
+                        : "text-[#a7a7a7] hover:text-white",
+                    )}
+                  >
+                    <PieChart
+                      className={cn(
+                        "size-5",
+                        (path.startsWith("/wallet/markets") || path.startsWith("/wallet/buy")) &&
+                          "text-[#9e86ff]",
+                      )}
+                    />
+                  </Link>
+                </div>
+
+                <div className="flex items-center gap-11">
+                  <Link
+                    to="/wallet/settings"
+                    aria-label="K49 Settings & Keys"
+                    className={cn(
+                      "flex flex-col items-center justify-center transition-colors",
+                      path.startsWith("/wallet/settings") ? "text-white" : "text-[#a7a7a7] hover:text-white",
+                    )}
+                  >
+                    <Settings className="size-5" />
+                  </Link>
+                  <Link
+                    to="/wallet/profile"
+                    aria-label="Profile & Identity"
+                    className={cn(
+                      "flex flex-col items-center justify-center transition-colors",
+                      path.startsWith("/wallet/profile") ? "text-white" : "text-[#a7a7a7] hover:text-white",
+                    )}
+                  >
+                    <User className="size-5" />
+                  </Link>
+                </div>
+              </div>
             </div>
           </nav>
         </div>

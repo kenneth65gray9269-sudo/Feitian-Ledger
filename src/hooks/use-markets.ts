@@ -5,8 +5,8 @@ export function useMarkets() {
   return useQuery({
     queryKey: ["markets"],
     queryFn: fetchMarkets,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
+    staleTime: 6_000,
+    refetchInterval: 8_000,
     retry: 2,
   });
 }

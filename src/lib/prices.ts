@@ -22,7 +22,8 @@ export interface ChartPoint {
   p: number;
 }
 
-const CACHE_MS = 45_000;
+const CACHE_MS = 6_000;
+const IS_STATIC_PAGES = import.meta.env.VITE_PAGES === "true";
 
 interface CacheEntry<T> {
   at: number;
@@ -114,9 +115,44 @@ function fromBinance(raw: unknown, catalog: CoinMeta[]): MarketCoin[] | null {
   return out.length ? out : null;
 }
 
+function binanceSymbolsQuery(catalog: CoinMeta[]): string {
+  const symbols: string[] = [];
+  for (const c of catalog) {
+    if (c.symbol === "USDT") continue;
+    const sym = c.binance && c.binance.endsWith("USDT") ? c.binance : `${c.symbol}USDT`;
+    if (!symbols.includes(sym)) symbols.push(sym);
+  }
+  return encodeURIComponent(JSON.stringify(symbols));
+}
+
 export async function fetchMarkets(): Promise<MarketCoin[]> {
   if (marketsCache && Date.now() - marketsCache.at < CACHE_MS) {
     return marketsCache.data;
+  }
+  if (!IS_STATIC_PAGES) {
+    try {
+      const { loadLiveMarkets } = await import("@/lib/prices-feed");
+      const serverData = await loadLiveMarkets();
+      if (Array.isArray(serverData) && serverData.length > 0) {
+        marketsCache = { at: Date.now(), data: serverData };
+        return serverData;
+      }
+    } catch {
+      /* fall through to direct browser fetch */
+    }
+  }
+  const encodedSymbols = binanceSymbolsQuery(COINS);
+  for (const host of ["https://data-api.binance.vision", "https://api.binance.com"]) {
+    try {
+      const binance = await getJson(`${host}/api/v3/ticker/24hr?symbols=${encodedSymbols}`);
+      const parsed = fromBinance(binance, COINS);
+      if (parsed) {
+        marketsCache = { at: Date.now(), data: parsed };
+        return parsed;
+      }
+    } catch {
+      /* fall through */
+    }
   }
   const ids = COINS.map((c) => c.id).join(",");
   try {
@@ -124,16 +160,6 @@ export async function fetchMarkets(): Promise<MarketCoin[]> {
       `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${ids}&order=market_cap_desc&sparkline=true&price_change_percentage=1h,24h,7d`,
     );
     const parsed = fromCoinGecko(gecko);
-    if (parsed) {
-      marketsCache = { at: Date.now(), data: parsed };
-      return parsed;
-    }
-  } catch {
-    /* fall through */
-  }
-  try {
-    const binance = await getJson("https://api.binance.com/api/v3/ticker/24hr");
-    const parsed = fromBinance(binance, COINS);
     if (parsed) {
       marketsCache = { at: Date.now(), data: parsed };
       return parsed;
@@ -186,7 +212,45 @@ function buildFallbackChart(coin: CoinMeta | undefined, id: string, days: number
 export async function fetchChart(id: string, days: number): Promise<ChartPoint[]> {
   const key = `${id}:${days}`;
   const hit = chartCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+  if (hit && Date.now() - hit.at < 20_000) return hit.data;
+
+  if (!IS_STATIC_PAGES) {
+    try {
+      const { loadLiveChart } = await import("@/lib/prices-feed");
+      const serverPts = await loadLiveChart({ data: { id, days } });
+      if (Array.isArray(serverPts) && serverPts.length > 0) {
+        chartCache.set(key, { at: Date.now(), data: serverPts });
+        return serverPts;
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+
+  const coin = COINS.find((c) => c.id === id);
+  const symbol = coin?.binance && coin.binance.endsWith("USDT") ? coin.binance : coin ? `${coin.symbol}USDT` : null;
+  if (symbol && coin?.symbol !== "USDT") {
+    const interval = days <= 1 ? "15m" : days <= 7 ? "1h" : days <= 30 ? "4h" : "1d";
+    const limit = days <= 1 ? 96 : days <= 7 ? 168 : days <= 30 ? 180 : 180;
+    for (const host of ["https://data-api.binance.vision", "https://api.binance.com"]) {
+      try {
+        const raw = await getJson(`${host}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`);
+        if (Array.isArray(raw)) {
+          const points: ChartPoint[] = [];
+          for (const row of raw) {
+            if (!Array.isArray(row)) continue;
+            points.push({ t: num(row[0]), p: num(row[4]) });
+          }
+          if (points.length) {
+            chartCache.set(key, { at: Date.now(), data: points });
+            return points;
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 
   try {
     const raw = await getJson(
@@ -205,31 +269,6 @@ export async function fetchChart(id: string, days: number): Promise<ChartPoint[]
     }
   } catch {
     /* fall through */
-  }
-
-  const coin = COINS.find((c) => c.id === id);
-  const symbol = coin?.binance ?? (coin ? `${coin.symbol}USDT` : null);
-  if (symbol && symbol !== "USDTTRY") {
-    const interval = days <= 1 ? "15m" : days <= 7 ? "1h" : days <= 30 ? "4h" : "1d";
-    const limit = days <= 1 ? 96 : days <= 7 ? 168 : days <= 30 ? 180 : 180;
-    try {
-      const raw = await getJson(
-        `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`,
-      );
-      if (Array.isArray(raw)) {
-        const points: ChartPoint[] = [];
-        for (const row of raw) {
-          if (!Array.isArray(row)) continue;
-          points.push({ t: num(row[0]), p: num(row[4]) });
-        }
-        if (points.length) {
-          chartCache.set(key, { at: Date.now(), data: points });
-          return points;
-        }
-      }
-    } catch {
-      /* ignore */
-    }
   }
 
   const prev = chartCache.get(key);

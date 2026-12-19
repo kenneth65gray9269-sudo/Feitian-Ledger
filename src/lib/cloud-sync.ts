@@ -83,6 +83,17 @@ export function setHoldPush(next: boolean) {
   holdPush = next;
 }
 
+export function prepareWalletSwitch() {
+  syncSeq += 1;
+  if (timer) {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  pendingForce = false;
+  seededSession = "";
+  lastWalletKey = "";
+}
+
 export function applyServerWalletSnapshot(wallet: CloudWallet) {
   syncSeq += 1;
   applying = true;
@@ -514,7 +525,7 @@ export function stopListeners() {
 }
 
 async function pullFromCloud(force = false) {
-  if (!ready || applying || pushing || pulling) return;
+  if (!ready || applying || pushing || (pulling && !force)) return;
   if (!force && (timer || Date.now() < quietUntil)) return;
   if (!force && typeof document !== "undefined" && document.visibilityState === "hidden") return;
   pulling = true;

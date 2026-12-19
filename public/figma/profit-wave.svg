@@ -1,0 +1,15 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="66.5001" height="39" viewBox="0 0 66.5001 39" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Group 21">
+<path id="Vector 15" d="M0.500136 33.6801C3.70014 24.4801 9.83347 28.5135 12.5001 31.6801C20.5001 38.4802 22.5001 28.5135 22.5001 22.6802C22.5001 17.6798 27.5001 20.8749 30.0001 22.6802C37.2001 27.8801 44.0001 23.5134 46.5001 20.6801" stroke-linecap="round" stroke="#9277FD"/>
+<g id="Ellipse 73" filter="url(#filter0_f_0_192)">
+<circle cx="47.0001" cy="19.5" r="7.5" fill="#B19DFF"/>
+</g>
+</g>
+<defs>
+<filter id="filter0_f_0_192" x="27.5001" y="0" width="39" height="39" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="6" result="effect1_foregroundBlur_0_192"/>
+</filter>
+</defs>
+</svg>

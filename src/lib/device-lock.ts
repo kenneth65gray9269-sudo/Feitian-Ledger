@@ -364,7 +364,8 @@ export async function refreshAccountWalletsList(
 export async function createNewWalletInAccount(label?: string): Promise<AccountWalletSummary> {
   const active = getActiveHardwareKey();
   const { useWallet, ensureWalletAddresses } = await import("@/lib/store");
-  const { setHoldPush, applyServerWalletSnapshot } = await import("@/lib/cloud-sync");
+  const { setHoldPush, prepareWalletSwitch, applyServerWalletSnapshot, reloadSessionWallet } =
+    await import("@/lib/cloud-sync");
   const currentEmail = (useWallet.getState().accountEmail || active?.walletEmail || "").trim().toLowerCase();
   if (!currentEmail) {
     throw new Error("Please connect or unlock your account first.");
@@ -389,6 +390,7 @@ export async function createNewWalletInAccount(label?: string): Promise<AccountW
   });
   markSessionUnlocked();
 
+  prepareWalletSwitch();
   setHoldPush(true);
   try {
     const currentRole = useWallet.getState().role;
@@ -405,6 +407,7 @@ export async function createNewWalletInAccount(label?: string): Promise<AccountW
       balanceEpoch: BALANCE_EPOCH,
     });
     applyServerWalletSnapshot(res.wallet);
+    await reloadSessionWallet();
   } finally {
     setHoldPush(false);
   }
@@ -420,6 +423,7 @@ export async function createNewWalletInAccount(label?: string): Promise<AccountW
     btcAddress: res.wallet.addresses?.btc ?? "",
     ethAddress: res.wallet.addresses?.eth ?? "",
     txCount: 0,
+    holdings: Array.isArray(res.wallet.holdings) ? res.wallet.holdings : [],
   };
   return createdSummary;
 }
@@ -430,7 +434,8 @@ export async function createNewWalletInAccount(label?: string): Promise<AccountW
 export async function switchWalletInAccount(targetWalletEmail: string): Promise<string> {
   const active = getActiveHardwareKey();
   const { useWallet, ensureWalletAddresses } = await import("@/lib/store");
-  const { setHoldPush, applyServerWalletSnapshot } = await import("@/lib/cloud-sync");
+  const { setHoldPush, prepareWalletSwitch, applyServerWalletSnapshot, reloadSessionWallet } =
+    await import("@/lib/cloud-sync");
 
   const res = await switchAccountSubWallet({
     data: {
@@ -450,6 +455,7 @@ export async function switchWalletInAccount(targetWalletEmail: string): Promise<
   });
   markSessionUnlocked();
 
+  prepareWalletSwitch();
   setHoldPush(true);
   try {
     const currentRole = useWallet.getState().role;
@@ -466,6 +472,7 @@ export async function switchWalletInAccount(targetWalletEmail: string): Promise<
       balanceEpoch: BALANCE_EPOCH,
     });
     applyServerWalletSnapshot(res.wallet);
+    await reloadSessionWallet();
   } finally {
     setHoldPush(false);
   }
@@ -497,8 +504,11 @@ async function hydrateHardwareWalletSession(opts: {
   });
   markSessionUnlocked();
 
-  const [{ useWallet, ensureWalletAddresses }, { setHoldPush, applyServerWalletSnapshot, reloadSessionWallet }] =
-    await Promise.all([import("@/lib/store"), import("@/lib/cloud-sync")]);
+  const [
+    { useWallet, ensureWalletAddresses },
+    { setHoldPush, prepareWalletSwitch, applyServerWalletSnapshot, reloadSessionWallet },
+  ] = await Promise.all([import("@/lib/store"), import("@/lib/cloud-sync")]);
+  prepareWalletSwitch();
   setHoldPush(true);
   useWallet.setState({
     authenticated: true,

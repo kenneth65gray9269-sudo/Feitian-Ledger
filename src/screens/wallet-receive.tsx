@@ -137,7 +137,7 @@ export function WalletReceiveScreen() {
       <div className="grid gap-5 px-4 py-6 lg:grid-cols-12 lg:px-7">
         {/* LEFT 5 COLS: ASSET SELECTOR & HARDWARE VERIFICATION */}
         <div className="min-w-0 space-y-4 lg:col-span-5">
-          <div className="rounded-2xl border border-white/10 bg-[#090f18] p-5">
+          <div className="rounded-2xl border border-white/10 bg-[#211e41] p-5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-[10px] font-bold tracking-wider text-emerald-400 uppercase">
                 SELECT NETWORK & ASSET
@@ -152,7 +152,7 @@ export function WalletReceiveScreen() {
                 setCoinId(e.target.value);
                 setReqAmount("");
               }}
-              className="mt-2.5 h-11 w-full rounded-xl border border-white/10 bg-[#05080d] px-3 text-sm font-semibold text-white outline-none focus:border-emerald-400"
+              className="mt-2.5 h-11 w-full rounded-xl border border-white/10 bg-[#191730] px-3 text-sm font-semibold text-white outline-none focus:border-emerald-400"
             >
               {COINS.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -177,7 +177,7 @@ export function WalletReceiveScreen() {
             </dl>
           </div>
 
-          <div className="rounded-2xl border border-emerald-500/25 bg-[#090f18] p-5">
+          <div className="rounded-2xl border border-emerald-500/25 bg-[#211e41] p-5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold tracking-wider text-emerald-400 uppercase">
                 ENCLAVE ADDRESS ATTESTATION
@@ -189,7 +189,7 @@ export function WalletReceiveScreen() {
                 </span>
               ) : null}
             </div>
-            <div className="my-3.5 flex justify-center rounded-xl border border-white/6 bg-[#05080d] py-3">
+            <div className="my-3.5 flex justify-center rounded-xl border border-white/6 bg-[#191730] py-3">
               <K49DeviceIllustration status={verifiedOnDevice ? "verified" : "ready"} compact />
             </div>
             <Button
@@ -218,7 +218,7 @@ export function WalletReceiveScreen() {
         </div>
 
         {/* RIGHT 7 COLS: QR ENCODING & CHUNKED CHECKSUMMED ADDRESS */}
-        <div className="flex min-w-0 flex-col items-center justify-between rounded-2xl border border-emerald-500/25 bg-[#090f18] p-5 text-center sm:p-6 lg:col-span-7">
+        <div className="flex min-w-0 flex-col items-center justify-between rounded-2xl border border-emerald-500/25 bg-[#211e41] p-5 text-center sm:p-6 lg:col-span-7">
           <div className="flex items-center gap-2.5 text-base font-bold text-white">
             <CoinIcon id={coin.id} symbol={coin.symbol} size={28} />
             <span>{coin.name}</span>
@@ -227,7 +227,7 @@ export function WalletReceiveScreen() {
             </span>
           </div>
 
-          <div className="my-5 rounded-2xl border border-white/10 bg-[#05080d] p-4">
+          <div className="my-5 rounded-2xl border border-white/10 bg-[#191730] p-4">
             {address ? <AddressQr value={qrValue || address} size={212} /> : null}
           </div>
 
@@ -248,7 +248,7 @@ export function WalletReceiveScreen() {
             </div>
           ) : null}
 
-          <div className="w-full rounded-xl border border-white/10 bg-[#05080d] p-4 text-left">
+          <div className="w-full rounded-xl border border-white/10 bg-[#191730] p-4 text-left">
             <div className="flex items-center justify-between">
               <p className="font-mono text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                 {coin.chainName} COLD VAULT ADDRESS (4-CHAR VERIFICATION CHUNKS)

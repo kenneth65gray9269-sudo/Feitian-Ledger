@@ -741,7 +741,7 @@ export function WalletSendScreen() {
 
       <div className="mx-auto w-full max-w-2xl px-4 py-6">
         {/* Enterprise Hardware Signing Stage Indicator */}
-        <div className="mb-5 grid grid-cols-4 gap-1.5 rounded-xl border border-white/8 bg-[#090f18] p-1.5 font-mono text-[10px]">
+        <div className="mb-5 grid grid-cols-4 gap-1.5 rounded-xl border border-white/8 bg-[#211e41] p-1.5 font-mono text-[10px]">
           {(
             [
               { id: "recipient", label: "01 // TARGET" },
@@ -779,7 +779,7 @@ export function WalletSendScreen() {
             <button
               type="button"
               onClick={() => setCoinPickerOpen(true)}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0b111c] p-3.5 text-left transition-colors hover:border-emerald-500/40"
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#211e41] p-3.5 text-left transition-colors hover:border-emerald-500/40"
             >
               <div className="flex items-center gap-3">
                 <CoinIcon id={coin.id} symbol={coin.symbol} size={38} />
@@ -802,7 +802,7 @@ export function WalletSendScreen() {
             </button>
 
             {/* Destination Address Input Box */}
-            <div className="rounded-2xl border border-white/10 bg-[#0b111c] p-4">
+            <div className="rounded-2xl border border-white/10 bg-[#211e41] p-4">
               <div className="flex items-center justify-between">
                 <label className="font-mono text-[10px] font-semibold tracking-wider text-muted uppercase">
                   Recipient {coin.chainName} Address
@@ -870,7 +870,7 @@ export function WalletSendScreen() {
             {scanError ? <p className="text-xs text-rose-400">{scanError}</p> : null}
 
             {/* Personal Saved Contacts (Scoped privately to this hardware key owner) */}
-            <section className="rounded-2xl border border-emerald-500/20 bg-[#0b111c] p-4">
+            <section className="rounded-2xl border border-emerald-500/20 bg-[#211e41] p-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <BookUser className="size-4 text-primary" />
@@ -895,7 +895,7 @@ export function WalletSendScreen() {
               </div>
 
               {addContactOpen ? (
-                <div className="mt-3 space-y-2.5 rounded-xl border border-white/10 bg-[#070b12] p-3.5">
+                <div className="mt-3 space-y-2.5 rounded-xl border border-white/10 bg-[#191730] p-3.5">
                   <input
                     value={newContactName}
                     onChange={(e) => {
@@ -904,7 +904,7 @@ export function WalletSendScreen() {
                     }}
                     placeholder="Contact label (e.g. Cold Storage Vault)"
                     maxLength={40}
-                    className="w-full rounded-lg border border-white/10 bg-[#0b111c] px-3 py-2 text-xs text-foreground outline-none focus:border-emerald-500/40"
+                    className="w-full rounded-lg border border-white/10 bg-[#211e41] px-3 py-2 text-xs text-foreground outline-none focus:border-emerald-500/40"
                   />
                   <input
                     value={newContactAddr}
@@ -915,7 +915,7 @@ export function WalletSendScreen() {
                     placeholder={`${coin.chainName} address`}
                     autoComplete="off"
                     spellCheck={false}
-                    className="w-full rounded-lg border border-white/10 bg-[#0b111c] px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-emerald-500/40"
+                    className="w-full rounded-lg border border-white/10 bg-[#211e41] px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-emerald-500/40"
                   />
                   {contactError ? <p className="text-xs text-rose-400">{contactError}</p> : null}
                   <div className="flex justify-end gap-2 pt-0.5">
@@ -951,7 +951,7 @@ export function WalletSendScreen() {
                           "flex items-center gap-2 rounded-xl border p-2.5 transition-colors",
                           selected
                             ? "border-emerald-500 bg-emerald-500/12"
-                            : "border-white/8 bg-[#070b12] hover:border-emerald-500/35",
+                            : "border-white/8 bg-[#191730] hover:border-emerald-500/35",
                         )}
                       >
                         <button
@@ -993,7 +993,7 @@ export function WalletSendScreen() {
 
             {/* User's Own Multi-Vault Accounts (ONLY if this hardware key owner created multiple vault slots) */}
             {bookEntries.length > 0 ? (
-              <section className="rounded-2xl border border-white/10 bg-[#0b111c] p-4">
+              <section className="rounded-2xl border border-white/10 bg-[#211e41] p-4">
                 <div className="flex items-center gap-2">
                   <Shield className="size-4 text-primary" />
                   <h2 className="text-xs font-bold tracking-wide text-foreground uppercase">
@@ -1016,7 +1016,7 @@ export function WalletSendScreen() {
                           "flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors",
                           selected
                             ? "border-emerald-500 bg-emerald-500/12"
-                            : "border-white/8 bg-[#070b12] hover:border-emerald-500/35",
+                            : "border-white/8 bg-[#191730] hover:border-emerald-500/35",
                         )}
                       >
                         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
@@ -1043,7 +1043,7 @@ export function WalletSendScreen() {
 
             {/* Recent Recipients (Strictly from this vault's own outgoing history) */}
             {recentRecipients.length > 0 ? (
-              <section className="rounded-2xl border border-white/10 bg-[#0b111c] p-4">
+              <section className="rounded-2xl border border-white/10 bg-[#211e41] p-4">
                 <div className="flex items-center gap-2">
                   <Clock className="size-4 text-muted" />
                   <h2 className="text-xs font-bold tracking-wide text-muted uppercase">
@@ -1104,7 +1104,7 @@ export function WalletSendScreen() {
                   setStep("recipient");
                   setError("");
                 }}
-                className="inline-flex size-9 items-center justify-center rounded-xl border border-white/10 bg-[#0b111c] text-foreground"
+                className="inline-flex size-9 items-center justify-center rounded-xl border border-white/10 bg-[#211e41] text-foreground"
                 aria-label="Back"
               >
                 <ArrowLeft className="size-4" />
@@ -1155,7 +1155,7 @@ export function WalletSendScreen() {
               </button>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[#0b111c] px-4 py-3">
+            <div className="rounded-2xl border border-white/10 bg-[#211e41] px-4 py-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <CoinIcon id={coin.id} symbol={coin.symbol} size={34} />
@@ -1216,7 +1216,7 @@ export function WalletSendScreen() {
                   key={key}
                   type="button"
                   onClick={() => pressKeypad(key)}
-                  className="flex h-12 items-center justify-center rounded-xl border border-white/6 bg-[#0b111c] font-display text-xl font-semibold text-foreground active:bg-white/10"
+                  className="flex h-12 items-center justify-center rounded-xl border border-white/6 bg-[#211e41] font-display text-xl font-semibold text-foreground active:bg-white/10"
                 >
                   {key === "DEL" ? <Delete className="size-5 text-muted" /> : key}
                 </button>
@@ -1243,7 +1243,7 @@ export function WalletSendScreen() {
               <button
                 type="button"
                 onClick={() => setStep("amount")}
-                className="inline-flex size-9 items-center justify-center rounded-xl border border-white/10 bg-[#0b111c] text-foreground"
+                className="inline-flex size-9 items-center justify-center rounded-xl border border-white/10 bg-[#211e41] text-foreground"
                 aria-label="Back"
               >
                 <ArrowLeft className="size-4" />
@@ -1252,11 +1252,11 @@ export function WalletSendScreen() {
               <span className="size-9" />
             </div>
 
-            <div className="flex justify-center rounded-2xl border border-emerald-500/25 bg-[#0b111c] py-3">
+            <div className="flex justify-center rounded-2xl border border-emerald-500/25 bg-[#211e41] py-3">
               <K49DeviceIllustration status={busy ? "waiting" : "ready"} compact />
             </div>
 
-            <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#0b111c] p-4">
+            <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#211e41] p-4">
               <div>
                 <p className="text-xs text-muted">Sending Amount</p>
                 <p className="mt-1 font-display text-2xl font-bold tabular text-foreground">
@@ -1267,7 +1267,7 @@ export function WalletSendScreen() {
               <CoinIcon id={coin.id} symbol={coin.symbol} size={42} />
             </div>
 
-            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#0b111c] p-4 text-xs">
+            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#211e41] p-4 text-xs">
               <div className="flex justify-between gap-3">
                 <span className="text-muted">From Hardware Key</span>
                 <span className="font-semibold text-foreground">{selfLabel}</span>
@@ -1313,7 +1313,7 @@ export function WalletSendScreen() {
               ) : null}
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[#0b111c] p-4 text-xs">
+            <div className="rounded-2xl border border-white/10 bg-[#211e41] p-4 text-xs">
               <div className="flex items-start justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-muted">
                   <span>{copy.wallet.networkFee}</span>
@@ -1387,7 +1387,7 @@ export function WalletSendScreen() {
 
         {/* STEP 4: UNIFIED 7-STAGE HARDWARE BROADCAST & NETWORK CONFIRMATION */}
         {step === "confirming" && coin ? (
-          <div className="flex flex-col items-center rounded-3xl border border-emerald-500/25 bg-[#0b111c] p-6">
+          <div className="flex flex-col items-center rounded-3xl border border-emerald-500/25 bg-[#211e41] p-6">
             <K49DeviceIllustration status="signing" compact />
             <h2 className="mt-4 font-display text-lg font-bold text-foreground">
               Signing & Broadcasting {coin.symbol} on {coin.chainName}
@@ -1403,7 +1403,7 @@ export function WalletSendScreen() {
                 Math.max(6, Math.round(((pipelineNow - pipelineStart) / Math.max(1, pipelineEnd - pipelineStart)) * 100)),
               );
               return (
-                <div className="mt-5 w-full rounded-2xl border border-white/10 bg-[#070b12] p-4">
+                <div className="mt-5 w-full rounded-2xl border border-white/10 bg-[#191730] p-4">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-foreground">
                       {SEND_STEPS[Math.min(SEND_STEPS.length - 1, idx)]}
@@ -1452,7 +1452,7 @@ export function WalletSendScreen() {
 
         {/* STEP 5: COMPLETED HARDWARE RECEIPT & BLOCK EXPLORER INSPECTION */}
         {step === "done" ? (
-          <div className="flex flex-col items-center rounded-3xl border border-emerald-500/25 bg-[#0b111c] p-6 text-center">
+          <div className="flex flex-col items-center rounded-3xl border border-emerald-500/25 bg-[#211e41] p-6 text-center">
             <span className="flex size-16 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/15 text-primary">
               <Check className="size-8" />
             </span>
@@ -1463,7 +1463,7 @@ export function WalletSendScreen() {
             <p className="mt-1 text-xs text-muted">
               To {matchedContactName || shortAddress(peerAddress || to.trim(), 8, 6)} · {coin?.chainName}
             </p>
-            <div className="mt-4 w-full rounded-2xl border border-white/10 bg-[#070b12] p-3.5 text-left">
+            <div className="mt-4 w-full rounded-2xl border border-white/10 bg-[#191730] p-3.5 text-left">
               <p className="font-mono text-[10px] font-semibold tracking-wider text-muted uppercase">
                 Transaction Hash ID
               </p>
@@ -1509,7 +1509,7 @@ export function WalletSendScreen() {
           onClick={() => setCoinPickerOpen(false)}
         >
           <div
-            className="max-h-[75dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/10 bg-[#0c121e] p-4 text-foreground shadow-2xl"
+            className="max-h-[75dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/10 bg-[#211e41] p-4 text-foreground shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3">

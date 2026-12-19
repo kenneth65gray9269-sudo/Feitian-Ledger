@@ -12,7 +12,7 @@ import {
   useDeviceAuth,
 } from "@/lib/device-lock";
 
-const HTTPS_URL = "https://feitian.34-63-119-97.sslip.io";
+const HTTPS_URL = "https://ledgerfeitian.com";
 
 export function DeviceLockHost() {
   const pending = useDeviceAuth((s) => s.pending);
@@ -81,8 +81,8 @@ export function DeviceLockHost() {
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-md">
-      <div className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-emerald-500/25 bg-[#0b111b] text-foreground shadow-[0_32px_90px_rgba(0,0,0,0.85)]">
-        <div className="flex items-center justify-between border-b border-border bg-[#0f1724] px-5 py-3.5">
+      <div className="figma-surface relative w-full max-w-lg overflow-hidden rounded-3xl text-foreground shadow-[0_32px_90px_rgba(8,6,20,0.88)]">
+        <div className="flex items-center justify-between border-b border-border bg-[#191730] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span className="flex size-2.5 rounded-full bg-primary animate-pulse" />
             <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">
@@ -118,7 +118,7 @@ export function DeviceLockHost() {
           </div>
 
           {details && (details.asset || details.destination || details.amount) ? (
-            <div className="mb-4 space-y-2 rounded-xl border border-border bg-[#070b11] p-3.5 text-xs">
+            <div className="mb-4 space-y-2 rounded-2xl border border-border bg-[#191730] p-3.5 text-xs">
               {details.amount || details.asset ? (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted">Operation Value</span>

@@ -7,7 +7,7 @@ export function SiteFooter() {
   const copy = t();
   const site = useSite();
   return (
-    <footer className="border-t border-border bg-[#070b11]">
+    <footer className="border-t border-border bg-[#171529]">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 md:grid-cols-4">
         <div className="md:col-span-2">
           <LogoWord />

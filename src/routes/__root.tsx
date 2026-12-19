@@ -22,7 +22,7 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: APP_NAME },
       { name: "description", content: "FEITIAN LEDGER — Hardware-gated multi-chain vault for Feitian BioPass K49." },
-      { name: "theme-color", content: "#06090E" },
+      { name: "theme-color", content: "#1d1b32" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
       { name: "apple-mobile-web-app-title", content: APP_NAME },
@@ -38,7 +38,7 @@ export const Route = createRootRoute({
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Poppins:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap",
       },
     ],
   }),
@@ -67,9 +67,9 @@ function RootDocument() {
               offset={{ top: "calc(var(--safe-top) + 12px)" }}
               toastOptions={{
                 style: {
-                  background: "#0c121b",
-                  color: "#edf2f7",
-                  border: "1px solid rgb(16 185 129 / 0.25)",
+                  background: "#211e41",
+                  color: "#ffffff",
+                  border: "1px solid rgba(112, 78, 244, 0.4)",
                 },
               }}
             />

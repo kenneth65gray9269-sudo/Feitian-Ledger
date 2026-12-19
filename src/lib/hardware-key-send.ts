@@ -31,6 +31,7 @@ export type AccountWalletSummary = {
   btcAddress: string;
   ethAddress: string;
   txCount: number;
+  holdings: { id: string; amount: number }[];
 };
 
 const PRIMARY_VAULT_EMAIL = FEITIAN_PRIMARY_EMAIL.toLowerCase();
@@ -397,7 +398,9 @@ export async function ensureAccountWalletsList(
   );
 
   const out: AccountWalletSummary[] = [];
+  const now = Date.now();
   for (const r of rows) {
+    const emailNorm = r.wallet_email.trim().toLowerCase();
     let w: CloudWallet | null = null;
     if (r.wallet_json) {
       try {
@@ -406,8 +409,16 @@ export async function ensureAccountWalletsList(
         w = null;
       }
     }
+    const hasDuePending = Array.isArray(w?.transactions)
+      ? w.transactions.some(
+          (tx) => tx.status === "pending" && typeof tx.settlesAt === "number" && tx.settlesAt <= now,
+        )
+      : false;
+    if (!w || hasDuePending) {
+      w = await loadVaultForEmail(emailNorm).catch(() => w);
+    }
     out.push({
-      walletEmail: r.wallet_email.trim().toLowerCase(),
+      walletEmail: emailNorm,
       ownerEmail: r.owner_email.trim().toLowerCase(),
       credentialId: r.credential_id || credentialId,
       walletLabel: r.wallet_label || `Wallet #${r.wallet_index}`,
@@ -417,6 +428,7 @@ export async function ensureAccountWalletsList(
       btcAddress: w?.addresses?.btc ?? "",
       ethAddress: w?.addresses?.eth ?? "",
       txCount: Array.isArray(w?.transactions) ? w.transactions.length : 0,
+      holdings: Array.isArray(w?.holdings) ? w.holdings : [],
     });
   }
   return out;
