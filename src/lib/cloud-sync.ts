@@ -342,8 +342,27 @@ async function pushToCloud(forceLogin = false) {
     const loginChanged = loginKey !== lastLoginKey || force;
     if (!siteChanged && !walletChanged && !loginChanged) return;
 
+    const canSite = actor === "admin" && siteChanged;
     if (isPrivateClient()) {
-      if (!walletChanged) return;
+      if (canSite || (actor === "admin" && loginChanged)) {
+        const api = await cloudApi();
+        const res = await api.saveAppState({
+          data: {
+            actor: "admin",
+            proof: adminProof(),
+            site: canSite ? site : undefined,
+            login: loginChanged ? login : undefined,
+            forceLogin: force,
+          },
+        });
+        lastSiteKey = siteKey;
+        lastLoginKey = loginKey;
+        if (res.updatedAt) lastUpdatedAt = res.updatedAt;
+      }
+      if (!walletChanged) {
+        useCloud.setState({ phase: "live", lastSaved: Date.now() });
+        return;
+      }
       const { savePrivateWallet } = await import("@/lib/user-wallet");
       const current = useWallet.getState();
       const effectiveToken = current.accountToken || (current.role === "admin" ? "admin-session" : "k49-biometric-session-token");
@@ -369,7 +388,6 @@ async function pushToCloud(forceLogin = false) {
       return;
     }
 
-    const canSite = actor === "admin" && siteChanged;
     // Never push user wallet data into shared app_state; every user wallet lives in user_wallets
     const canWallet = false;
     if (!canSite && !canWallet && !loginChanged) return;

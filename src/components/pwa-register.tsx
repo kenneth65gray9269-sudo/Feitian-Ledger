@@ -22,7 +22,7 @@ if (typeof window !== "undefined") {
 export function PwaRegister() {
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    const url = `/sw.js?v=10`;
+    const url = `/sw.js?v=12`;
     void navigator.serviceWorker
       .register(url, { scope: "/" })
       .then((reg) => {

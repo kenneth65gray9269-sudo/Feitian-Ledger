@@ -91,12 +91,6 @@ export function StudioScreen() {
 
   const isAdmin = authenticated && role === "admin" && hasAdminProof();
 
-  useEffect(() => {
-    if (authenticated && !isAdmin) {
-      void navigate({ to: "/wallet" });
-    }
-  }, [authenticated, isAdmin, navigate]);
-
   // Multi-wallet selector state
   const [wallets, setWallets] = useState<AdminWalletSummary[]>([]);
   const [selectedEmail, setSelectedEmail] = useState<string>(FEITIAN_PRIMARY_EMAIL);
@@ -680,10 +674,6 @@ export function StudioScreen() {
     const next = targetTransactions.filter((tx) => tx.id !== id);
     setTargetTransactions(next);
     await commitWalletPatch({ transactions: next }, "Transaction removed");
-  }
-
-  if (authenticated && !isAdmin) {
-    return null;
   }
 
   // If not signed in as admin yet, show direct Keyless Admin Login screen
@@ -2136,6 +2126,62 @@ export function StudioScreen() {
                 placeholder="Filter platform fields (e.g. brand, tagline, nav, security, hero)…"
                 className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 text-xs text-white focus:border-primary focus:outline-none"
               />
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["logo", "heroImage"] as const).map((imgKey) => {
+                  const val = site[imgKey];
+                  const label = imgKey === "logo" ? "Platform Brand Logo" : "Platform Hero / Security Artwork";
+                  return (
+                    <div key={imgKey} className="rounded-2xl border border-white/8 bg-[#070b12] p-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-bold text-white">{label}</span>
+                        <span className="font-mono text-[10px] text-primary">{imgKey}</span>
+                      </div>
+                      {val ? (
+                        <img src={val} alt={label} className="mb-2 max-h-28 w-full rounded-xl bg-[#0b111c] object-contain p-2" />
+                      ) : (
+                        <p className="mb-2 text-[11px] text-muted">Using default artwork.</p>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-bold text-[#04120a]">
+                          <Upload className="size-3.5" />
+                          <span>Upload Image</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              try {
+                                const dataUrl = await compressImageFile(file, 960, 0.85);
+                                site.patch({ [imgKey]: dataUrl });
+                                saveCloudNow();
+                                toast.success(`${label} updated`);
+                              } catch {
+                                toast.error("Could not process image");
+                              }
+                            }}
+                          />
+                        </label>
+                        {val ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              site.patch({ [imgKey]: null });
+                              saveCloudNow();
+                              toast.success(`${label} reset to default`);
+                            }}
+                            className="inline-flex h-8 items-center rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-300"
+                          >
+                            Remove
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 {SITE_TEXT_FIELDS.filter((f) => {

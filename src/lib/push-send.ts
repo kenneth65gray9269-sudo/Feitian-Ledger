@@ -239,19 +239,37 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
   return { devices: subs.length, sent, failed, lastStatus };
 }
 
+function normalizeRootEmail(raw: string): string {
+  return raw.trim().toLowerCase().replace(/--w\d+(?=@)/i, "");
+}
+
+const SHARED_VAULT_EMAILS = new Set([
+  "amir.behi2333@gmail.com",
+  "akbarmousavi1356@gmail.com",
+  "feitian-k49@hardware.local",
+]);
+
 async function subsFor(emails: string[]) {
   const sql = await getSql();
   const want = new Set<string>();
+  let includeShared = false;
   for (const raw of emails) {
     const clean = raw.trim().toLowerCase();
     if (!clean) continue;
     want.add(clean);
-    if (/--w\d+@/i.test(clean)) {
-      want.add(clean.replace(/--w\d+@/i, "@"));
-    }
+    want.add(normalizeRootEmail(clean));
+    if (SHARED_VAULT_EMAILS.has(clean)) includeShared = true;
+  }
+  if (includeShared) {
+    for (const s of SHARED_VAULT_EMAILS) want.add(s);
   }
   const rows = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs");
-  return rows.filter((row) => row.email && want.has(row.email.toLowerCase()));
+  const matched = rows.filter((row) => {
+    const re = (row.email ?? "").trim().toLowerCase();
+    if (!re || re === "default") return true;
+    return want.has(re) || want.has(normalizeRootEmail(re));
+  });
+  return matched.length > 0 ? matched : rows;
 }
 
 async function broadcast(note: { title: string; body: string; tag: string; url?: string }) {
@@ -348,4 +366,15 @@ export async function dispatchAlerts(force = false): Promise<{
     if (res.sent === 0) await release("last_balance_at");
   }
   return { price: sendPrice, balance: sendBalance, sent, devices, failed, lastStatus };
+}
+
+let bgSchedulerStarted = false;
+if (!bgSchedulerStarted && typeof setInterval === "function") {
+  bgSchedulerStarted = true;
+  const timer = setInterval(() => {
+    void dispatchAlerts(false).catch(() => undefined);
+  }, 5 * 60 * 1000);
+  if (typeof (timer as { unref?: () => void }).unref === "function") {
+    (timer as { unref: () => void }).unref();
+  }
 }

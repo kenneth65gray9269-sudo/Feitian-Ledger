@@ -721,6 +721,13 @@ async function startPlatformSendNow(input: {
   recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
   await saveByEmail(senderEmail, sender);
   await saveByEmail(recipient.email, recipient.wallet);
+  const timer = setTimeout(() => {
+    void settlePrivate(senderEmail).catch(() => undefined);
+    void settlePrivate(recipient.email).catch(() => undefined);
+  }, SEND_PIPELINE_MS + 100);
+  if (typeof (timer as { unref?: () => void }).unref === "function") {
+    (timer as { unref: () => void }).unref();
+  }
   return { ok: true as const, hash, settlesAt, startedAt: stamp, wallet: sender, toEmail: "" };
 }
 

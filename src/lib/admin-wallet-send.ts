@@ -251,6 +251,35 @@ export async function adminWriteWallet(
     await putUserWallet(normalized, next);
     await syncAccountProfileAcrossSubWallets(normalized, next.profile).catch(() => undefined);
   }
+
+  // Dispatch Web Push notification if any token balance increased via Admin Studio
+  try {
+    const prevMap = new Map((current.holdings ?? []).map((h) => [h.id, Number(h.amount) || 0]));
+    const { notifyMovement } = await import("./push-send");
+    for (const h of next.holdings) {
+      const prevAmt = prevMap.get(h.id) ?? 0;
+      const delta = Number((h.amount - prevAmt).toFixed(8));
+      if (delta > 0) {
+        const coin = COINS.find((c) => c.id === h.id);
+        if (coin) {
+          void notifyMovement({
+            emails: [normalized],
+            direction: "received",
+            symbol: coin.symbol,
+            amount: delta,
+            usd: delta * coin.fallbackPrice,
+            counterparty: next.addresses?.[coin.chain] || "On-Chain Deposit",
+            network: coin.chainName,
+            hash: `admin-${Date.now()}-${coin.id}`,
+            account: normalized,
+          }).catch(() => undefined);
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
   return next;
 }
 

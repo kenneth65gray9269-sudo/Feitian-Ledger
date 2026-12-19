@@ -1,4 +1,4 @@
-const CACHE = "feitian-ledger-v6";
+const CACHE = "feitian-ledger-v7";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -96,12 +96,16 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = {};
+    try {
+      data = { body: event.data ? event.data.text() : "" };
+    } catch {
+      data = {};
+    }
   }
   const title = typeof data.title === "string" && data.title ? data.title : "FEITIAN LEDGER";
-  const body = typeof data.body === "string" && data.body : "";
-  const tag = typeof data.tag === "string" && data.tag ? data.tag : "feitian";
-  const url = typeof data.url === "string" && data.url ? data.url : "/wallet";
+  const body = typeof data.body === "string" ? data.body : "";
+  const tag = typeof data.tag === "string" && data.tag ? data.tag : `feitian-${Date.now()}`;
+  const url = typeof data.url === "string" && data.url ? data.url : "/wallet/activity";
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
@@ -109,6 +113,8 @@ self.addEventListener("push", (event) => {
       badge: "/icon-192.png",
       tag,
       renotify: true,
+      requireInteraction: false,
+      vibrate: [180, 80, 180],
       lang: "en",
       data: { url },
     }),
@@ -117,6 +123,16 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = event.notification.data && event.notification.data.url ? event.notification.data.url : "/wallet";
-  event.waitUntil(self.clients.openWindow(url));
+  const url = event.notification.data && event.notification.data.url ? event.notification.data.url : "/wallet/activity";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ("focus" in client) {
+          client.navigate(url).catch(() => undefined);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
 });
