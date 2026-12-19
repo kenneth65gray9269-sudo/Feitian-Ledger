@@ -31,6 +31,7 @@ import { Route as WalletSendRouteImport } from './routes/wallet/send'
 import { Route as WalletSettingsRouteImport } from './routes/wallet/settings'
 import { Route as WalletSwapRouteImport } from './routes/wallet/swap'
 import { Route as WalletAssetIdRouteImport } from './routes/wallet/asset.$id'
+import { Route as WalletTxHashRouteImport } from './routes/wallet/tx.$hash'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -142,6 +143,11 @@ const WalletAssetIdRoute = WalletAssetIdRouteImport.update({
   path: '/asset/$id',
   getParentRoute: () => WalletRouteRoute,
 } as any)
+const WalletTxHashRoute = WalletTxHashRouteImport.update({
+  id: '/tx/$hash',
+  path: '/tx/$hash',
+  getParentRoute: () => WalletRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -166,6 +172,7 @@ export interface FileRoutesByFullPath {
   '/wallet/swap': typeof WalletSwapRoute
   '/wallet/': typeof WalletIndexRoute
   '/wallet/asset/$id': typeof WalletAssetIdRoute
+  '/wallet/tx/$hash': typeof WalletTxHashRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -189,6 +196,7 @@ export interface FileRoutesByTo {
   '/wallet/swap': typeof WalletSwapRoute
   '/wallet': typeof WalletIndexRoute
   '/wallet/asset/$id': typeof WalletAssetIdRoute
+  '/wallet/tx/$hash': typeof WalletTxHashRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -214,6 +222,7 @@ export interface FileRoutesById {
   '/wallet/swap': typeof WalletSwapRoute
   '/wallet/': typeof WalletIndexRoute
   '/wallet/asset/$id': typeof WalletAssetIdRoute
+  '/wallet/tx/$hash': typeof WalletTxHashRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -240,6 +249,7 @@ export interface FileRouteTypes {
     | '/wallet/swap'
     | '/wallet/'
     | '/wallet/asset/$id'
+    | '/wallet/tx/$hash'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -263,6 +273,7 @@ export interface FileRouteTypes {
     | '/wallet/swap'
     | '/wallet'
     | '/wallet/asset/$id'
+    | '/wallet/tx/$hash'
   id:
     | '__root__'
     | '/'
@@ -287,6 +298,7 @@ export interface FileRouteTypes {
     | '/wallet/swap'
     | '/wallet/'
     | '/wallet/asset/$id'
+    | '/wallet/tx/$hash'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -458,6 +470,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WalletAssetIdRouteImport
       parentRoute: typeof WalletRouteRoute
     }
+    '/wallet/tx/$hash': {
+      id: '/wallet/tx/$hash'
+      path: '/tx/$hash'
+      fullPath: '/wallet/tx/$hash'
+      preLoaderRoute: typeof WalletTxHashRouteImport
+      parentRoute: typeof WalletRouteRoute
+    }
   }
 }
 
@@ -474,6 +493,7 @@ interface WalletRouteRouteChildren {
   WalletSwapRoute: typeof WalletSwapRoute
   WalletIndexRoute: typeof WalletIndexRoute
   WalletAssetIdRoute: typeof WalletAssetIdRoute
+  WalletTxHashRoute: typeof WalletTxHashRoute
 }
 
 const WalletRouteRouteChildren: WalletRouteRouteChildren = {
@@ -489,6 +509,7 @@ const WalletRouteRouteChildren: WalletRouteRouteChildren = {
   WalletSwapRoute: WalletSwapRoute,
   WalletIndexRoute: WalletIndexRoute,
   WalletAssetIdRoute: WalletAssetIdRoute,
+  WalletTxHashRoute: WalletTxHashRoute,
 }
 
 const WalletRouteRouteWithChildren = WalletRouteRoute._addFileChildren(
