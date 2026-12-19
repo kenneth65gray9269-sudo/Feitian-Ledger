@@ -534,6 +534,16 @@ export function getFeitianDefaultAddresses(): Record<string, string> {
   return deriveDeterministicAddresses("FEITIAN-BIOPASS-K49-PRIMARY-V2");
 }
 
+/**
+ * Given a raw blockchain address, returns all coins in COINS whose chain/kind format matches it.
+ * Used for intelligent cross-chain network mismatch detection in Send.
+ */
+export function detectAddressCompatibleCoins(rawAddress: string): CoinMeta[] {
+  const clean = rawAddress.trim();
+  if (!clean || clean.length < 16) return [];
+  return COINS.filter((c) => validateAddress(clean, c.kind));
+}
+
 export function normalizeWalletAddresses(
   existing: Record<string, string> = {},
   fallbackDefaults?: Record<string, string>,

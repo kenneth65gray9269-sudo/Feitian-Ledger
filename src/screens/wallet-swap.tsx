@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { saveCloudNow } from "@/lib/cloud-sync";
-import { COIN_BY_ID, COINS, swapFeeRate, usdPrice } from "@/lib/coins";
+import { COIN_BY_ID, COINS, getTokenSpec, planSmartSend, swapFeeRate, usdPrice } from "@/lib/coins";
 import { formatAmount, formatDuration, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { showLocalWalletNotification } from "@/lib/send-pipeline";
@@ -23,6 +23,7 @@ export function WalletSwapScreen() {
   const holdings = useWallet((s) => s.holdings);
   const addresses = useWallet((s) => s.addresses);
   const transactions = useWallet((s) => s.transactions);
+  const accountEmail = useWallet((s) => s.accountEmail);
   const swap = useWallet((s) => s.swap);
   const copy = t();
   const markets = useMarketMap();
@@ -47,9 +48,13 @@ export function WalletSwapScreen() {
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<"markets" | "trade">("trade");
+  const [approvedTokens, setApprovedTokens] = useState<Record<string, boolean>>({});
+  const [approving, setApproving] = useState(false);
 
   const from = COIN_BY_ID[fromId];
   const to = COIN_BY_ID[toId];
+  const fromSpec = from ? getTokenSpec(from) : undefined;
+  const needsApproval = Boolean(fromSpec?.isContractToken && !approvedTokens[`${accountEmail}:${fromId}`]);
   const avail = holdingAmount(holdings, fromId);
   const fromPx = usdPrice(fromId, markets[fromId]?.price);
   const toPx = usdPrice(toId, markets[toId]?.price);
@@ -59,6 +64,44 @@ export function WalletSwapScreen() {
   const usd = pay * fromPx;
   const receive = toPx > 0 ? (usd * (1 - feeRate)) / toPx : 0;
   const rate = fromPx && toPx ? fromPx / toPx : 0;
+  const gasPlan = useMemo(
+    () => planSmartSend(holdings, fromId, pay > 0 ? pay : 1, { feeMode: "auto" }),
+    [holdings, fromId, pay],
+  );
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("swap-router-allowances-v1");
+      if (raw) setApprovedTokens(JSON.parse(raw) as Record<string, boolean>);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  async function approveTokenRouter() {
+    if (!from || approving) return;
+    setApproving(true);
+    try {
+      const ok = await requestDeviceAuth("transaction", {
+        actionTitle: `Approve ${from.symbol} for Swap Router`,
+        asset: `${from.symbol} (${fromSpec?.badge ?? from.chainName})`,
+        amount: `Unlimited / Exact Swap Allowance`,
+        fee: gasPlan.ok ? `${formatAmount(gasPlan.fee, 6)} ${gasPlan.feeSymbol}` : `${from.fee} ${from.symbol}`,
+      });
+      if (!ok) return;
+      const key = `${accountEmail}:${fromId}`;
+      const next = { ...approvedTokens, [key]: true };
+      setApprovedTokens(next);
+      try {
+        localStorage.setItem("swap-router-allowances-v1", JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      toast.success(`${from.symbol} (${fromSpec?.badge ?? from.chainName}) approved for DEX Router`);
+    } finally {
+      setApproving(false);
+    }
+  }
   const pendingSwaps = transactions.filter(
     (tx) => tx.type === "swap" && tx.status === "pending" && tx.coinId === "ethereum" && tx.toCoinId === "bitcoin",
   );
@@ -244,6 +287,14 @@ export function WalletSwapScreen() {
                 </dd>
               </div>
               <div className="flex justify-between text-muted">
+                <dt>Network Gas ({fromSpec?.badge ?? from?.chainName})</dt>
+                <dd className="tabular text-foreground">
+                  {gasPlan.ok
+                    ? `${formatAmount(gasPlan.fee, 6)} ${gasPlan.feeSymbol} (${gasPlan.feeMethod === "tronify" ? "Tronify" : gasPlan.sameCoinFee && fromSpec?.isContractToken ? "FlexGas" : "Native"})`
+                    : `${formatAmount(from?.fee ?? 0, 6)} ${from?.symbol ?? ""}`}
+                </dd>
+              </div>
+              <div className="flex justify-between text-muted">
                 <dt>{copy.wallet.slippage}</dt>
                 <dd className="text-foreground">0.50%</dd>
               </div>
@@ -268,7 +319,26 @@ export function WalletSwapScreen() {
                 ))}
               </div>
             ) : null}
-            <Button variant="solid" size="lg" className="mt-6 w-full" disabled={!canSwap} onClick={confirm}>
+            {needsApproval && canSwap ? (
+              <Button
+                variant="outline"
+                size="lg"
+                className="mt-6 w-full"
+                disabled={approving}
+                onClick={() => void approveTokenRouter()}
+              >
+                {approving
+                  ? `Approving ${from?.symbol} (${fromSpec?.badge})…`
+                  : `Step 1: Approve ${from?.symbol} (${fromSpec?.badge}) for Swap Router`}
+              </Button>
+            ) : null}
+            <Button
+              variant="solid"
+              size="lg"
+              className="mt-3 w-full"
+              disabled={!canSwap || needsApproval}
+              onClick={confirm}
+            >
               {copy.wallet.confirm} {from && to ? `${from.symbol} → ${to.symbol}` : ""}
             </Button>
           </div>

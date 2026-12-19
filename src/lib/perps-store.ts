@@ -69,6 +69,14 @@ export function positionPnl(p: Pick<PerpPosition, "side" | "entry" | "size">, pr
   return p.side === "long" ? (price - p.entry) * p.size : (p.entry - price) * p.size;
 }
 
+function pushPerpsToCloud(email: string, balance: number, positions: PerpPosition[]) {
+  const clean = (email || "").trim().toLowerCase();
+  if (!clean || typeof window === "undefined") return;
+  void import("@/lib/user-wallet")
+    .then((m) => m.savePerpsCloud({ data: { email: clean, balance, positions } }))
+    .catch(() => undefined);
+}
+
 export const usePerps = create<PerpsState>()(
   persist(
     (set, get) => ({
@@ -79,20 +87,45 @@ export const usePerps = create<PerpsState>()(
       syncOwner: (email) => {
         const normalized = email.trim().toLowerCase();
         const cur = get().ownerEmail;
-        if (cur === normalized) return;
-        set((s) => {
-          const nextAccounts = { ...s.accounts };
-          if (cur) {
-            nextAccounts[cur] = { balance: s.balance, positions: s.positions };
-          }
-          const saved = normalized ? nextAccounts[normalized] : undefined;
-          return {
-            ownerEmail: normalized,
-            accounts: nextAccounts,
-            balance: saved?.balance ?? 0,
-            positions: saved?.positions ?? [],
-          };
-        });
+        if (cur !== normalized) {
+          set((s) => {
+            const nextAccounts = { ...s.accounts };
+            if (cur) {
+              nextAccounts[cur] = { balance: s.balance, positions: s.positions };
+            }
+            const saved = normalized ? nextAccounts[normalized] : undefined;
+            return {
+              ownerEmail: normalized,
+              accounts: nextAccounts,
+              balance: saved?.balance ?? 0,
+              positions: saved?.positions ?? [],
+            };
+          });
+        }
+        if (normalized && typeof window !== "undefined") {
+          void import("@/lib/user-wallet")
+            .then((m) => m.loadPerpsCloud({ data: { email: normalized } }))
+            .then((res) => {
+              if (!res.ok) return;
+              const srvPositions = (res.positions ?? []) as PerpPosition[];
+              if (res.balance > 0 || srvPositions.length > 0) {
+                set((s) => {
+                  if (s.ownerEmail !== normalized) return s;
+                  const nextAccounts = {
+                    ...s.accounts,
+                    [normalized]: { balance: res.balance, positions: srvPositions },
+                  };
+                  return { balance: res.balance, positions: srvPositions, accounts: nextAccounts };
+                });
+              } else {
+                const curState = get();
+                if (curState.ownerEmail === normalized && (curState.balance > 0 || curState.positions.length > 0)) {
+                  pushPerpsToCloud(normalized, curState.balance, curState.positions);
+                }
+              }
+            })
+            .catch(() => undefined);
+        }
       },
       reset: () => {
         set((s) => {
@@ -127,15 +160,23 @@ export const usePerps = create<PerpsState>()(
           peerLabel: "Perpetuals Margin Vault",
           note: "Perps Margin Deposit",
         });
-        set((s) => ({ balance: s.balance + amount }));
+        set((s) => {
+          const nextBal = s.balance + amount;
+          pushPerpsToCloud(s.ownerEmail || wallet.accountEmail, nextBal, s.positions);
+          return { balance: nextBal };
+        });
         void import("@/lib/cloud-sync").then((m) => m.saveCloudNow()).catch(() => undefined);
         return { ok: true, tx };
       },
       withdraw: (amount) => {
         if (!(amount > 0) || !Number.isFinite(amount)) return { ok: false, error: "amount" };
         if (get().balance + 1e-8 < amount) return { ok: false, error: "insufficient" };
-        set((s) => ({ balance: Math.max(0, s.balance - amount) }));
         const wallet = useWallet.getState();
+        set((s) => {
+          const nextBal = Math.max(0, s.balance - amount);
+          pushPerpsToCloud(s.ownerEmail || wallet.accountEmail, nextBal, s.positions);
+          return { balance: nextBal };
+        });
         wallet.credit("tether", amount);
         const tx = wallet.addTx({
           type: "receive",
@@ -180,10 +221,15 @@ export const usePerps = create<PerpsState>()(
           status: "open",
           openFee: fee,
         };
-        set((s) => ({
-          balance: s.balance - margin - fee,
-          positions: [row, ...s.positions].slice(0, 100),
-        }));
+        set((s) => {
+          const nextBal = s.balance - margin - fee;
+          const nextPos = [row, ...s.positions].slice(0, 100);
+          pushPerpsToCloud(s.ownerEmail || useWallet.getState().accountEmail, nextBal, nextPos);
+          return {
+            balance: nextBal,
+            positions: nextPos,
+          };
+        });
         return { ok: true, id: row.id };
       },
       close: (pid, price) => {
@@ -195,12 +241,17 @@ export const usePerps = create<PerpsState>()(
         const openFee = row.openFee ?? row.margin * row.leverage * FEE;
         const netAfterClose = Math.max(-row.margin, rawPnl - closeFee);
         const pnl = Math.max(-row.margin - openFee, rawPnl - openFee - closeFee);
-        set((s) => ({
-          balance: Math.max(0, s.balance + row.margin + netAfterClose),
-          positions: s.positions.map((p) =>
-            p.id === pid ? { ...p, status: "closed", closedAt: Date.now(), closePrice: price, closeFee, pnl, reason: "closed" } : p,
-          ),
-        }));
+        set((s) => {
+          const nextBal = Math.max(0, s.balance + row.margin + netAfterClose);
+          const nextPos = s.positions.map((p) =>
+            p.id === pid ? { ...p, status: "closed" as const, closedAt: Date.now(), closePrice: price, closeFee, pnl, reason: "closed" as const } : p,
+          );
+          pushPerpsToCloud(s.ownerEmail || useWallet.getState().accountEmail, nextBal, nextPos);
+          return {
+            balance: nextBal,
+            positions: nextPos,
+          };
+        });
         return { ok: true, pnl };
       },
       mark: (mids) => {
@@ -222,6 +273,9 @@ export const usePerps = create<PerpsState>()(
               reason: "liquidated" as const,
             };
           });
+          if (changed) {
+            pushPerpsToCloud(s.ownerEmail || useWallet.getState().accountEmail, s.balance, positions);
+          }
           return changed ? { positions } : s;
         });
       },

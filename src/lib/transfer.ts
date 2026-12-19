@@ -98,3 +98,20 @@ export const settlePlatformSend = createServerFn({ method: "POST" })
     if (!wallet) return { ok: false as const, error: "wallet" as const };
     return { ok: true as const, wallet };
   });
+
+export const mutatePendingTransferFn = createServerFn({ method: "POST" })
+  .validator(
+    access.extend({
+      txHash: z.string().trim().min(4).max(160),
+      action: z.enum(["speed_up", "cancel"]),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const { mutatePendingTransfer } = await import("./transfer-send");
+    return mutatePendingTransfer({
+      actorEmail: data.email,
+      token: data.token,
+      txHash: data.txHash,
+      action: data.action,
+    });
+  });

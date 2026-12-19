@@ -29,7 +29,7 @@ import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
-import { validateAddress } from "@/lib/addresses";
+import { detectAddressCompatibleCoins, validateAddress } from "@/lib/addresses";
 import {
   COINS,
   COIN_BY_ID,
@@ -249,6 +249,11 @@ export function WalletSendScreen() {
   const canProceedToReview = Boolean(coin && amt > 0 && hasEnoughCoin(avail, amt, coin.decimals));
 
   const validRecipient = Boolean(coin) && validateAddress(to.trim(), coin.kind);
+  const mismatchedCoins = useMemo(() => {
+    if (!coin || !to.trim() || validRecipient) return [];
+    return detectAddressCompatibleCoins(to.trim());
+  }, [coin, to, validRecipient]);
+  const needsMemoTag = coin?.id === "ripple" || coin?.id === "the-open-network" || coin?.id === "cosmos";
 
   const matchingContacts = useMemo(() => {
     if (!coin) return [];
@@ -867,6 +872,94 @@ export function WalletSendScreen() {
                 )}
               </div>
             </div>
+
+            {/* Stablecoin Multi-Network Rail Switcher (TRC-20 <-> ERC-20) */}
+            {coin.id === "tether" || coin.id === "usd-coin" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#211e41] px-3.5 py-2.5 text-xs">
+                <span className="font-mono text-[10px] font-semibold tracking-wider text-muted uppercase">
+                  Stablecoin Network Rail
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCoinId("tether")}
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors",
+                      coin.id === "tether"
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                        : "bg-white/6 text-muted hover:text-white",
+                    )}
+                  >
+                    USDT · Tron (TRC-20)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoinId("usd-coin")}
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors",
+                      coin.id === "usd-coin"
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                        : "bg-white/6 text-muted hover:text-white",
+                    )}
+                  >
+                    USDC · Ethereum (ERC-20)
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Intelligent Cross-Chain Network Mismatch Detection */}
+            {mismatchedCoins.length > 0 ? (
+              <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+                <p className="font-semibold text-amber-300">
+                  Network Mismatch: This address is valid on {mismatchedCoins[0].chainName}, not {coin.chainName}.
+                </p>
+                <p className="mt-1 text-amber-100/80">
+                  Switch asset/network to match this destination address:
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {mismatchedCoins.slice(0, 4).map((mc) => (
+                    <button
+                      key={mc.id}
+                      type="button"
+                      onClick={() => {
+                        setCoinId(mc.id);
+                        setError("");
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 font-mono text-[11px] font-bold text-black hover:bg-amber-300"
+                    >
+                      <CoinIcon id={mc.id} symbol={mc.symbol} size={14} />
+                      <span>
+                        Switch to {mc.symbol} ({mc.chainName})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Dedicated Destination Tag / Memo Input for XRP, TON, and ATOM */}
+            {needsMemoTag ? (
+              <div className="rounded-2xl border border-white/10 bg-[#211e41] p-4">
+                <div className="flex items-center justify-between">
+                  <label className="font-mono text-[10px] font-semibold tracking-wider text-emerald-300 uppercase">
+                    {coin.id === "ripple" ? "XRP Destination Tag" : `${coin.symbol} Memo / Comment`} (Required for Exchanges)
+                  </label>
+                  <span className="font-mono text-[10px] text-muted">Optional for personal wallets</span>
+                </div>
+                <input
+                  value={memo}
+                  onChange={(e) => setMemo(e.target.value)}
+                  inputMode={coin.id === "ripple" ? "numeric" : "text"}
+                  placeholder={
+                    coin.id === "ripple"
+                      ? "Enter numeric Destination Tag (e.g. 10482910)"
+                      : `Enter ${coin.symbol} deposit memo / tag`
+                  }
+                  className="mt-2 w-full rounded-xl border border-white/10 bg-[#191730] px-3 py-2 font-mono text-xs text-white outline-none focus:border-emerald-400"
+                />
+              </div>
+            ) : null}
 
             {scanError ? <p className="text-xs text-rose-400">{scanError}</p> : null}
 

@@ -1,6 +1,6 @@
 import { getSql } from "@/lib/db";
 import { BALANCE_EPOCH, COINS } from "@/lib/coins";
-import { normalizeWalletAddresses } from "@/lib/addresses";
+import { deriveDeterministicAddresses, normalizeWalletAddresses } from "@/lib/addresses";
 import { mergeClientWallet, type CloudWallet } from "@/lib/cloud-state";
 import { sessionMatches } from "@/lib/accounts-send";
 import type { WalletAddresses } from "@/lib/store";
@@ -14,10 +14,65 @@ async function ensureSchema() {
       updated_at timestamptz not null default now()
     )`,
   );
+  await sql.query(
+    `create table if not exists perps_accounts (
+      email text primary key,
+      state_json text not null,
+      updated_at timestamptz not null default now()
+    )`,
+  );
+}
+
+export async function readPerpsState(email: string): Promise<{ ok: true; balance: number; positions: unknown[] }> {
+  const normalized = (email || "").trim().toLowerCase();
+  if (!normalized) return { ok: true as const, balance: 0, positions: [] };
+  await ensureSchema();
+  const sql = await getSql();
+  const rows = await sql.query<{ state_json: string }>(
+    "select state_json from perps_accounts where lower(email) = $1",
+    [normalized],
+  );
+  if (!rows[0]?.state_json) return { ok: true as const, balance: 0, positions: [] };
+  try {
+    const parsed = JSON.parse(rows[0].state_json) as { balance?: number; positions?: unknown[] };
+    return {
+      ok: true as const,
+      balance: Number.isFinite(Number(parsed.balance)) ? Math.max(0, Number(parsed.balance)) : 0,
+      positions: Array.isArray(parsed.positions) ? parsed.positions : [],
+    };
+  } catch {
+    return { ok: true as const, balance: 0, positions: [] };
+  }
+}
+
+export async function writePerpsState(
+  email: string,
+  balance: number,
+  positions: unknown[],
+): Promise<{ ok: true }> {
+  const normalized = (email || "").trim().toLowerCase();
+  if (!normalized) return { ok: true as const };
+  await ensureSchema();
+  const sql = await getSql();
+  const payload = JSON.stringify({
+    balance: Number.isFinite(Number(balance)) ? Math.max(0, Number(balance)) : 0,
+    positions: Array.isArray(positions) ? positions.slice(0, 100) : [],
+  });
+  await sql.query(
+    `insert into perps_accounts (email, state_json, updated_at)
+     values ($1, $2, now())
+     on conflict (email) do update set state_json = excluded.state_json, updated_at = now()`,
+    [normalized, payload],
+  );
+  return { ok: true as const };
 }
 
 function freshWallet(email: string): CloudWallet {
-  const addresses: WalletAddresses = normalizeWalletAddresses({});
+  const cleanEmail = email.trim().toLowerCase();
+  const hdDerived = cleanEmail
+    ? deriveDeterministicAddresses(`HD-BIP44-WALLET-V1:${cleanEmail}`)
+    : {};
+  const addresses: WalletAddresses = normalizeWalletAddresses(hdDerived, hdDerived);
   const isInternal = email.endsWith("@feitian.ledger") || email.endsWith("@wallet.local");
   return {
     profile: {

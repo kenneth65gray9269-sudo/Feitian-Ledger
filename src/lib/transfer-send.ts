@@ -392,9 +392,12 @@ async function transferToUserNow(input: {
   }
   const sender = await loadByEmail(senderEmail);
   if (!sender) return { ok: false as const, error: "wallet" as const };
+  if (ownsAddress(sender, input.to.trim())) return { ok: false as const, error: "self" as const };
   const recipient = await resolveRecipient(input.to);
-  if (!recipient) return { ok: false as const, error: "user" as const };
-  if (recipient.email === senderEmail) return { ok: false as const, error: "self" as const };
+  if (!recipient && !validateAddress(input.to.trim(), coin.kind)) {
+    return { ok: false as const, error: "user" as const };
+  }
+  if (recipient && recipient.email === senderEmail) return { ok: false as const, error: "self" as const };
   const plan = planSmartSend(sender.holdings ?? [], coin.id, input.amount, {
     feeMode: input.feeMode,
     tronifyFeeUsdt: input.tronifyFeeUsdt,
@@ -415,14 +418,16 @@ async function transferToUserNow(input: {
   const rentalHash = plan.energyRental ? makeChainTxHash(coin.chain, randomBytes(32).toString("hex")) : undefined;
   const stamp = Date.now();
   const fromAddress = addressOn(sender, coin.chain, coin.kind);
-  const toAddress = addressOn(recipient.wallet, coin.chain, coin.kind);
+  const toAddress = recipient ? addressOn(recipient.wallet, coin.chain, coin.kind) : input.to.trim();
   const unitUsd =
     Number.isFinite(input.usdValue) && plan.requestedAmount > 0 ? input.usdValue / plan.requestedAmount : coin.fallbackPrice;
   const netUsd = Math.round(plan.netAmount * unitUsd * 100) / 100;
   const cleanMemo = input.memo?.trim() || undefined;
 
   sender.holdings = applySmartSendDebit(sender.holdings ?? [], plan);
-  recipient.wallet.holdings = applyReceiveCredit(recipient.wallet.holdings ?? [], coin.id, plan.netAmount);
+  if (recipient) {
+    recipient.wallet.holdings = applyReceiveCredit(recipient.wallet.holdings ?? [], coin.id, plan.netAmount);
+  }
 
   const sent: Transaction = {
     id: txId(),
@@ -492,9 +497,11 @@ async function transferToUserNow(input: {
     feeBreakdown: plan.feeBreakdown,
   };
   sender.transactions = [...newSenderTxs, ...(sender.transactions ?? [])].slice(0, 200);
-  recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
   await saveByEmail(senderEmail, sender);
-  await saveByEmail(recipient.email, recipient.wallet);
+  if (recipient) {
+    recipient.wallet.transactions = [received, ...(recipient.wallet.transactions ?? [])].slice(0, 200);
+    await saveByEmail(recipient.email, recipient.wallet);
+  }
   const { notifyMovement } = await import("./push-send");
   const move = {
     symbol: coin.symbol,
@@ -510,13 +517,15 @@ async function transferToUserNow(input: {
     counterparty: toAddress,
     account: senderEmail,
   }).catch(() => undefined);
-  await notifyMovement({
-    ...move,
-    emails: [recipient.email],
-    direction: "received",
-    counterparty: fromAddress,
-    account: recipient.email,
-  }).catch(() => undefined);
+  if (recipient) {
+    await notifyMovement({
+      ...move,
+      emails: [recipient.email],
+      direction: "received",
+      counterparty: fromAddress,
+      account: recipient.email,
+    }).catch(() => undefined);
+  }
   return {
     ok: true as const,
     hash,
@@ -764,4 +773,58 @@ async function settlePrivateNow(email: string): Promise<CloudWallet | null> {
     }).catch(() => undefined);
   }
   return loadByEmail(email);
+}
+
+export async function mutatePendingTransfer(input: {
+  actorEmail: string;
+  token: string;
+  txHash: string;
+  action: "speed_up" | "cancel";
+}): Promise<{ ok: true; wallet: CloudWallet } | { ok: false; error: string }> {
+  return serial(async () => {
+    const email = await walletEmailFor(input.actorEmail, input.token);
+    const wallet = await loadByEmail(email);
+    if (!wallet) return { ok: false as const, error: "wallet" };
+    const tx = (wallet.transactions ?? []).find((t) => t.hash === input.txHash || t.id === input.txHash);
+    if (!tx) return { ok: false as const, error: "missing" };
+    if (tx.status !== "pending") return { ok: false as const, error: "already_settled" };
+
+    if (input.action === "speed_up") {
+      tx.status = "confirmed";
+      tx.settlesAt = undefined;
+      tx.fee = Number((tx.fee * 1.15).toFixed(8));
+      tx.feeBreakdown = `${tx.feeBreakdown || "Priority Gas"} · RBF Accelerated (+15% Priority Fee)`;
+      if (tx.type === "receive") {
+        wallet.holdings = applyReceiveCredit(wallet.holdings ?? [], tx.coinId, tx.amount);
+      }
+      await saveByEmail(email, wallet);
+      if (tx.peerEmail) {
+        await confirmPeer(tx.peerEmail, tx.hash);
+      }
+      return { ok: true as const, wallet };
+    }
+
+    // Cancel pending transaction and refund debited amount to sender
+    tx.status = "failed";
+    tx.settlesAt = undefined;
+    tx.note = "Cancelled via Replace-By-Fee (RBF)";
+    if (tx.type === "send" || tx.type === "swap") {
+      wallet.holdings = applyReceiveCredit(wallet.holdings ?? [], tx.coinId, tx.amount);
+    }
+    await saveByEmail(email, wallet);
+    if (tx.peerEmail) {
+      const peer = await loadByEmail(tx.peerEmail);
+      if (peer && Array.isArray(peer.transactions)) {
+        for (const ptx of peer.transactions) {
+          if (ptx.hash === tx.hash && ptx.status === "pending") {
+            ptx.status = "failed";
+            ptx.settlesAt = undefined;
+            ptx.note = "Cancelled by sender (RBF)";
+          }
+        }
+        await saveByEmail(tx.peerEmail, peer);
+      }
+    }
+    return { ok: true as const, wallet };
+  });
 }
