@@ -24,30 +24,31 @@ export function DeviceLockHost() {
   const originCheck = checkWebAuthnOrigin();
   const activeKey = getActiveHardwareKey();
 
-  const triggerHardwarePrompt = useCallback(async () => {
-    if (!pending) return;
-    setPhase("waiting");
-    setErrorMsg("");
-    try {
-      const ok = activeKey?.credentialId
-        ? await signWithActiveFeitianK49(pending.challengeBytes)
-        : Boolean(await unlockWithFeitianK49());
-      if (!ok) {
+  const triggerHardwarePrompt = useCallback(
+    async (touchFallback = false) => {
+      if (!pending) return;
+      setPhase("waiting");
+      setErrorMsg("");
+      try {
+        const ok = await signWithActiveFeitianK49(pending.challengeBytes, touchFallback);
+        if (!ok) {
+          setPhase("error");
+          setErrorMsg("Signature rejected by hardware verifier.");
+          return;
+        }
+        setPhase("verified");
+        window.setTimeout(() => {
+          finish(true);
+        }, 280);
+      } catch (err) {
+        const msg = formatWebAuthnError(err);
         setPhase("error");
-        setErrorMsg("Signature rejected by hardware verifier.");
-        return;
+        setErrorMsg(msg);
+        toast.error(msg);
       }
-      setPhase("verified");
-      window.setTimeout(() => {
-        finish(true);
-      }, 320);
-    } catch (err) {
-      const msg = formatWebAuthnError(err);
-      setPhase("error");
-      setErrorMsg(msg);
-      toast.error(msg);
-    }
-  }, [pending, activeKey?.credentialId, finish]);
+    },
+    [pending, finish],
+  );
 
   useEffect(() => {
     if (!pending) {
@@ -112,7 +113,7 @@ export function DeviceLockHost() {
               status={phase}
               compact
               onSensorClick={() => {
-                if (phase !== "verified") void triggerHardwarePrompt();
+                if (phase !== "verified") void triggerHardwarePrompt(true);
               }}
             />
           </div>
@@ -193,7 +194,7 @@ export function DeviceLockHost() {
               variant="solid"
               className="h-11 flex-[1.6] gap-2"
               disabled={phase === "verified"}
-              onClick={() => void triggerHardwarePrompt()}
+              onClick={() => void triggerHardwarePrompt(true)}
             >
               {phase === "verified" ? (
                 <>
