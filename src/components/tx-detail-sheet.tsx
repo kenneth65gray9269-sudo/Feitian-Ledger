@@ -1,0 +1,244 @@
+import { useState } from "react";
+import { Check, Share2, X } from "lucide-react";
+import { ExplorerSheet } from "@/components/explorer-sheet";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useMarketMap } from "@/hooks/use-markets";
+import { COIN_BY_ID, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
+import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
+import type { Transaction } from "@/lib/store";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+
+export function TransactionDetailSheet({
+  tx,
+  open,
+  onOpenChange,
+}: {
+  tx: Transaction | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const markets = useMarketMap();
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [explorerOpen, setExplorerOpen] = useState(false);
+
+  if (!tx) return null;
+
+  const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol);
+  const tokenSpec = coin ? getTokenSpec(coin) : undefined;
+  const effectiveFeeSymbol = tx.feeSymbol || (coin ? getFeeCoin(coin).symbol : tx.symbol);
+  const feeCoin = getCoin(effectiveFeeSymbol);
+  const positive = tx.type === "receive" || tx.type === "buy";
+  const isEnergyRental = tx.note === "Energy Rental";
+  const feePx = feeCoin ? usdPrice(feeCoin.id, markets[feeCoin.id]?.price) : 0;
+  const feeUsd = tx.fee === 0 ? 0 : effectiveFeeSymbol === "USD" ? tx.fee : tx.fee * feePx;
+  const liveCoinPx = coin ? usdPrice(coin.id, markets[coin.id]?.price) : 0;
+  const displayUsd = tx.usdValue > 0 ? tx.usdValue : tx.amount * liveCoinPx;
+
+  const title = isEnergyRental
+    ? "Energy Rental"
+    : tx.type === "send"
+      ? `Sent ${tx.symbol}`
+      : tx.type === "receive"
+        ? `Received ${tx.symbol}`
+        : tx.type === "swap"
+          ? `Swap ${tx.symbol} → ${tx.toSymbol ?? ""}`
+          : `Buy ${tx.symbol}`;
+
+  async function copyValue(key: string, value: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      toast.success("Copied to clipboard");
+      setTimeout(() => setCopiedKey(null), 1500);
+    } catch {
+      toast.error("Clipboard unavailable");
+    }
+  }
+
+  const fullDate = new Date(tx.timestamp).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+  const counterparty = tx.type === "receive" ? tx.fromAddress : tx.toAddress;
+  const networkName = tx.network || coin?.chainName || "Mainnet";
+  const standardBadge = tx.tokenStandard || tokenSpec?.badge || "";
+  const contractAddr = tx.contractAddress || tokenSpec?.contractAddress;
+  const methodLabel = tx.txMethod || tokenSpec?.txMethod;
+  const gasBreakdown = tx.feeBreakdown || tokenSpec?.gasModel;
+  const feeUsdFormatted =
+    feeUsd > 0 && feeUsd < 0.01
+      ? `$${feeUsd.toFixed(4)}`
+      : formatUsdFull(feeUsd);
+
+  return (
+    <>
+      <ExplorerSheet tx={tx} open={explorerOpen} onOpenChange={setExplorerOpen} />
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-3xl border border-white/10 bg-[#181a20] p-0 text-white sm:max-w-md [&>button]:hidden">
+          <div className="flex items-center justify-between px-5 pt-5 pb-2">
+            <button
+              type="button"
+              onClick={() => void copyValue("share", tx.hash || counterparty || "")}
+              className="flex size-9 items-center justify-center rounded-full text-zinc-400 hover:bg-white/5 hover:text-white"
+              aria-label="Share"
+            >
+              <Share2 className="size-4" />
+            </button>
+            <DialogTitle className="font-display text-base font-bold text-white">
+              {title}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Transaction receipt and block explorer details
+            </DialogDescription>
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="flex size-9 items-center justify-center rounded-full text-zinc-400 hover:bg-white/5 hover:text-white"
+              aria-label="Close"
+            >
+              <X className="size-5" />
+            </button>
+          </div>
+
+          <div className="px-6 pt-2 pb-4 text-center">
+            <p className="font-display text-3xl font-bold tracking-tight text-white tabular">
+              ≈ {formatUsdFull(displayUsd)}
+            </p>
+            <p
+              className={cn(
+                "mt-1 font-mono text-sm font-medium tabular",
+                positive ? "text-[#05d18c]" : "text-zinc-400",
+              )}
+            >
+              {positive ? "+" : "-"}
+              {formatAmount(tx.amount, 8)} {tx.symbol}
+            </p>
+          </div>
+
+          <div className="space-y-4 px-5 pb-6 text-sm">
+            <div className="space-y-3.5 rounded-2xl bg-[#22252e] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Date</span>
+                <span className="font-medium text-white tabular">{fullDate}</span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Status</span>
+                <span
+                  className={cn(
+                    "font-semibold",
+                    tx.status === "confirmed"
+                      ? "text-[#05d18c]"
+                      : tx.status === "pending"
+                        ? "text-amber-400"
+                        : "text-red-400",
+                  )}
+                >
+                  {tx.status === "confirmed" ? "Completed" : tx.status === "pending" ? "Pending" : "Failed"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Network</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-medium text-white">{networkName}</span>
+                  {standardBadge ? (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                      {standardBadge}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              {tx.peerLabel ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">
+                    {tx.type === "receive" ? "From wallet" : "Recipient wallet"}
+                  </span>
+                  <span className="font-semibold text-[#05d18c]">{tx.peerLabel}</span>
+                </div>
+              ) : null}
+
+              {counterparty ? (
+                <div className="flex items-start justify-between gap-4">
+                  <span className="shrink-0 text-zinc-400">
+                    {tx.type === "receive" ? "Sender" : "Recipient"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copyValue("addr", counterparty)}
+                    className="max-w-[15rem] text-right font-mono text-xs leading-relaxed break-all text-white hover:text-[#5b57f5]"
+                  >
+                    {counterparty}
+                    {copiedKey === "addr" ? (
+                      <Check className="ms-1 inline size-3.5 text-[#05d18c]" />
+                    ) : null}
+                  </button>
+                </div>
+              ) : null}
+
+              {contractAddr ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">Token contract</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyValue("contract", contractAddr)}
+                    className="font-mono text-xs text-zinc-300 hover:text-white"
+                  >
+                    {shortAddress(contractAddr, 8, 6)}
+                    {copiedKey === "contract" ? (
+                      <Check className="ms-1 inline size-3.5 text-[#05d18c]" />
+                    ) : null}
+                  </button>
+                </div>
+              ) : null}
+
+              {methodLabel ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">Protocol call</span>
+                  <span className="font-mono text-xs text-zinc-300">{methodLabel}</span>
+                </div>
+              ) : null}
+
+              {tx.memo ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-zinc-400">Memo / Tag</span>
+                  <span className="font-mono text-xs font-medium text-white">{tx.memo}</span>
+                </div>
+              ) : null}
+
+              <div className="flex items-start justify-between gap-3 pt-1">
+                <span className="text-zinc-400">Network fee</span>
+                <div className="text-right tabular">
+                  <p className="font-semibold text-white">
+                    {formatAmount(tx.fee, 8)} {effectiveFeeSymbol}
+                  </p>
+                  <p className="text-xs text-zinc-400">≈ {feeUsdFormatted}</p>
+                  {gasBreakdown ? (
+                    <p className="mt-0.5 text-[11px] text-zinc-500">{gasBreakdown}</p>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            {tx.hash ? (
+              <button
+                type="button"
+                onClick={() => setExplorerOpen(true)}
+                className="flex h-12 w-full items-center justify-center rounded-full border border-white/15 bg-transparent font-display text-sm font-semibold text-white transition-colors hover:bg-white/5"
+              >
+                View on block explorer
+              </button>
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

@@ -1,0 +1,469 @@
+import { randomBytes } from "node:crypto";
+import { getSql } from "@/lib/db";
+import { BALANCE_EPOCH, COINS, STARTER_HOLDINGS } from "@/lib/coins";
+import {
+  FEITIAN_PRIMARY_EMAIL,
+  TRUST_PRIMARY_BTC,
+  getFeitianDefaultAddresses,
+  normalizeWalletAddresses,
+} from "@/lib/addresses";
+import { ADMIN_ACCOUNT, CLIENT_ACCOUNT, type ScenarioCode } from "@/lib/auth-config";
+import { hashPassword } from "@/lib/accounts-send";
+import { cleanFootballer, type CloudWallet } from "@/lib/cloud-state";
+import { ensureUserWallet, putUserWallet, syncAccountProfileAcrossSubWallets } from "@/lib/user-wallet-send";
+import { emptyProfile, type Holding, type Profile, type Transaction, type WalletAddresses } from "@/lib/store";
+
+const ADMIN_EMAIL = ADMIN_ACCOUNT.email.toLowerCase();
+const TRUST_PRIMARY = CLIENT_ACCOUNT.email.toLowerCase();
+const FEITIAN_PRIMARY = FEITIAN_PRIMARY_EMAIL.toLowerCase();
+
+export interface AdminWalletSummary {
+  email: string;
+  label: string;
+  kind: "feitian_primary" | "trust_primary" | "hardware_vault" | "user_wallet";
+  occupation: string;
+  footballerName: string;
+  trc20Address: string;
+  btcAddress: string;
+  ethAddress: string;
+  txCount: number;
+  createdAt: number;
+}
+
+function cleanProfile(raw: Partial<Profile> | undefined, email: string): Profile {
+  const base = emptyProfile(email);
+  if (!raw || typeof raw !== "object") return base;
+  const text = (value: unknown, max: number) =>
+    typeof value === "string" ? value.trim().slice(0, max) : "";
+
+  const occFields: Record<string, string> = {};
+  if (raw.occupationFields && typeof raw.occupationFields === "object") {
+    for (const [k, v] of Object.entries(raw.occupationFields)) {
+      if (typeof v === "string") occFields[k.slice(0, 60)] = v.slice(0, 240);
+    }
+  }
+
+  const rawEmail = text(raw.email, 200);
+  const cleanEmail = rawEmail.endsWith("@feitian.ledger") || rawEmail.endsWith("@wallet.local") ? "" : rawEmail;
+  const rawFirst = text(raw.firstName, 120);
+  const rawLast = text(raw.lastName, 120);
+  const cleanFirst = rawFirst === "FEITIAN" || rawFirst.startsWith("FEITIAN BioPass K49") ? "" : rawFirst;
+  const cleanLast = rawLast === "BioPass K49" || rawLast.startsWith("(k49-") ? "" : rawLast;
+
+  return {
+    firstName: cleanFirst,
+    lastName: cleanLast,
+    email: cleanEmail,
+    address: text(raw.address, 400),
+    phone: text(raw.phone, 40),
+    nationalId: text(raw.nationalId, 40),
+    licensePhoto:
+      typeof raw.licensePhoto === "string" && raw.licensePhoto.length > 0
+        ? raw.licensePhoto.slice(0, 8_000_000)
+        : null,
+    dateOfBirth: text(raw.dateOfBirth, 40),
+    nationality: text(raw.nationality, 80),
+    country: text(raw.country, 80),
+    city: text(raw.city, 80),
+    postalCode: text(raw.postalCode, 30),
+    gender: text(raw.gender, 30),
+    avatarUrl:
+      typeof raw.avatarUrl === "string" && raw.avatarUrl.length > 0
+        ? raw.avatarUrl.slice(0, 8_000_000)
+        : null,
+    occupationCategory: text(raw.occupationCategory, 60) || "architect",
+    occupationTitle: text(raw.occupationTitle, 140),
+    organization: text(raw.organization, 160),
+    experienceYears: text(raw.experienceYears, 40),
+    annualIncome: text(raw.annualIncome, 60),
+    bio: text(raw.bio, 600),
+    footballer: raw.footballer ? cleanFootballer(raw.footballer) : null,
+    occupationFields: occFields,
+  };
+}
+
+function cleanHoldings(raw: Holding[]): Holding[] {
+  const map = new Map(raw.map((row) => [row.id, Number(row.amount)]));
+  return COINS.map((coin) => {
+    const amount = map.get(coin.id);
+    return {
+      id: coin.id,
+      amount: Number.isFinite(amount) ? Math.min(1e15, Math.max(0, amount as number)) : 0,
+    };
+  });
+}
+
+function cleanAddresses(raw: WalletAddresses): WalletAddresses {
+  const out: WalletAddresses = {};
+  for (const [chain, addr] of Object.entries(raw)) {
+    if (typeof addr === "string" && addr.trim()) out[chain.slice(0, 40)] = addr.trim().slice(0, 180);
+  }
+  return out;
+}
+
+function cleanTransactions(raw: unknown, fallback: Transaction[]): Transaction[] {
+  if (!Array.isArray(raw)) return fallback;
+  const out: Transaction[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Partial<Transaction>;
+    if (r.type !== "send" && r.type !== "receive" && r.type !== "swap" && r.type !== "buy") continue;
+    if (typeof r.id !== "string" || typeof r.coinId !== "string") continue;
+    const amount = Number(r.amount);
+    if (!Number.isFinite(amount) || amount < 0) continue;
+    out.push({
+      id: r.id.slice(0, 80),
+      hash: typeof r.hash === "string" ? r.hash.slice(0, 100) : "",
+      type: r.type,
+      status: r.status === "pending" || r.status === "failed" ? r.status : "confirmed",
+      timestamp: typeof r.timestamp === "number" && Number.isFinite(r.timestamp) ? r.timestamp : Date.now(),
+      symbol: typeof r.symbol === "string" ? r.symbol.slice(0, 20) : "",
+      coinId: r.coinId.slice(0, 80),
+      amount,
+      usdValue: typeof r.usdValue === "number" && Number.isFinite(r.usdValue) ? r.usdValue : 0,
+      fromAddress: typeof r.fromAddress === "string" ? r.fromAddress.slice(0, 180) : undefined,
+      toAddress: typeof r.toAddress === "string" ? r.toAddress.slice(0, 180) : undefined,
+      toSymbol: typeof r.toSymbol === "string" ? r.toSymbol.slice(0, 20) : undefined,
+      toCoinId: typeof r.toCoinId === "string" ? r.toCoinId.slice(0, 80) : undefined,
+      toAmount: typeof r.toAmount === "number" && Number.isFinite(r.toAmount) ? r.toAmount : undefined,
+      fee: typeof r.fee === "number" && Number.isFinite(r.fee) ? Math.max(0, r.fee) : 0,
+      feeSymbol: typeof r.feeSymbol === "string" ? r.feeSymbol.slice(0, 20) : "",
+      note: typeof r.note === "string" ? r.note.slice(0, 240) : undefined,
+      network: typeof r.network === "string" ? r.network.slice(0, 80) : undefined,
+      tokenStandard: typeof r.tokenStandard === "string" ? r.tokenStandard.slice(0, 80) : undefined,
+      contractAddress: typeof r.contractAddress === "string" ? r.contractAddress.slice(0, 180) : undefined,
+      txMethod: typeof r.txMethod === "string" ? r.txMethod.slice(0, 140) : undefined,
+      memo: typeof r.memo === "string" ? r.memo.slice(0, 200) : undefined,
+      feeBreakdown: typeof r.feeBreakdown === "string" ? r.feeBreakdown.slice(0, 180) : undefined,
+      peerEmail: typeof r.peerEmail === "string" ? r.peerEmail.slice(0, 120) : undefined,
+      peerLabel: typeof r.peerLabel === "string" ? r.peerLabel.slice(0, 140) : undefined,
+      settlesAt: typeof r.settlesAt === "number" && Number.isFinite(r.settlesAt) ? r.settlesAt : undefined,
+    });
+  }
+  return out.slice(0, 250);
+}
+
+async function loadSharedRow(rowId: "feitian" | "aurex"): Promise<CloudWallet | null> {
+  const sql = await getSql();
+  const rows = await sql.query<{ wallet_json: string }>("select wallet_json from app_state where id = $1", [rowId]);
+  if (!rows[0] || !rows[0].wallet_json || rows[0].wallet_json === "{}") return null;
+  try {
+    const parsed = JSON.parse(rows[0].wallet_json) as CloudWallet;
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.holdings)) return null;
+    const defaults = rowId === "feitian" ? getFeitianDefaultAddresses() : { btc: TRUST_PRIMARY_BTC };
+    const normalized = normalizeWalletAddresses({ ...defaults, ...(parsed.addresses ?? {}) }, defaults);
+    return {
+      ...parsed,
+      profile: cleanProfile(parsed.profile, rowId === "feitian" ? FEITIAN_PRIMARY : TRUST_PRIMARY),
+      addresses: normalized,
+      transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function saveSharedRow(rowId: "feitian" | "aurex", wallet: CloudWallet) {
+  const sql = await getSql();
+  await sql.query("insert into app_state (id) values ($1) on conflict (id) do nothing", [rowId]);
+  await sql.query("update app_state set wallet_json = $1, updated_at = now() where id = $2", [
+    JSON.stringify(wallet),
+    rowId,
+  ]);
+}
+
+export async function adminReadWallet(email: string): Promise<CloudWallet> {
+  const normalized = email.trim().toLowerCase();
+  if (normalized === FEITIAN_PRIMARY) {
+    const wallet = await loadSharedRow("feitian");
+    const defaults = getFeitianDefaultAddresses();
+    return (
+      wallet ?? {
+        profile: emptyProfile(""),
+        holdings: COINS.map((c) => ({ id: c.id, amount: 0 })),
+        transactions: [],
+        addresses: normalizeWalletAddresses(defaults, defaults),
+        scenario: null,
+        balanceEpoch: BALANCE_EPOCH,
+      }
+    );
+  }
+  if (normalized === TRUST_PRIMARY) {
+    const wallet = await loadSharedRow("aurex");
+    return (
+      wallet ?? {
+        profile: emptyProfile(TRUST_PRIMARY),
+        holdings: STARTER_HOLDINGS.map((row) => ({ ...row })),
+        transactions: [],
+        addresses: normalizeWalletAddresses({ btc: TRUST_PRIMARY_BTC }),
+        scenario: null,
+        balanceEpoch: BALANCE_EPOCH,
+      }
+    );
+  }
+  const userWallet = await ensureUserWallet(normalized);
+  return {
+    ...userWallet,
+    profile: cleanProfile(userWallet.profile, normalized),
+    transactions: Array.isArray(userWallet.transactions) ? userWallet.transactions : [],
+  };
+}
+
+export async function adminWriteWallet(
+  email: string,
+  patch: {
+    profile: Profile;
+    holdings: Holding[];
+    addresses: WalletAddresses;
+    scenario: ScenarioCode | null;
+    transactions?: Transaction[];
+  },
+): Promise<CloudWallet> {
+  const normalized = email.trim().toLowerCase();
+  const current = await adminReadWallet(normalized);
+  const defaults =
+    normalized === FEITIAN_PRIMARY
+      ? getFeitianDefaultAddresses()
+      : normalized === TRUST_PRIMARY
+        ? { btc: TRUST_PRIMARY_BTC }
+        : undefined;
+
+  const next: CloudWallet = {
+    ...current,
+    profile: cleanProfile(patch.profile, normalized),
+    holdings: cleanHoldings(patch.holdings),
+    addresses: normalizeWalletAddresses({ ...current.addresses, ...cleanAddresses(patch.addresses) }, defaults),
+    transactions:
+      patch.transactions !== undefined
+        ? cleanTransactions(patch.transactions, current.transactions)
+        : current.transactions,
+    scenario: patch.scenario,
+    balanceEpoch: BALANCE_EPOCH,
+    restoreMark: 3,
+  } as CloudWallet & { restoreMark: number };
+
+  if (normalized === FEITIAN_PRIMARY) {
+    await saveSharedRow("feitian", next);
+  } else if (normalized === TRUST_PRIMARY) {
+    await saveSharedRow("aurex", next);
+  } else {
+    await putUserWallet(normalized, next);
+    await syncAccountProfileAcrossSubWallets(normalized, next.profile).catch(() => undefined);
+  }
+  return next;
+}
+
+export async function adminListAllWallets(): Promise<AdminWalletSummary[]> {
+  const sql = await getSql();
+  const out: AdminWalletSummary[] = [];
+  // Never list the Admin's own login email or legacy bridge account as a deletable user account
+  const seen = new Set<string>([ADMIN_EMAIL, TRUST_PRIMARY, FEITIAN_PRIMARY]);
+
+  try {
+    // Clean up any stray admin email row in user_wallets so Admin never appears as a user wallet
+    await sql.query("delete from user_wallets where lower(email) = $1", [ADMIN_EMAIL]).catch(() => undefined);
+
+    const hwRows = await sql
+      .query<{ credential_id: string; wallet_email: string; key_label: string; created_at: number }>(
+        "select credential_id, wallet_email, key_label, created_at from hardware_keys order by last_used_at desc",
+      )
+      .catch(() => [] as { credential_id: string; wallet_email: string; key_label: string; created_at: number }[]);
+
+    const hwLabelByEmail = new Map<string, { label: string; createdAt: number }>();
+    for (const hw of hwRows) {
+      let e = (hw.wallet_email || "").trim().toLowerCase();
+      // Migrate any legacy hardware key that still pointed to shared 'vault@feitian.ledger'
+      if (!e || e === FEITIAN_PRIMARY) {
+        const prefix = hw.credential_id.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "vault";
+        e = `k49-${prefix}@feitian.ledger`;
+        await sql
+          .query("update hardware_keys set wallet_email = $1 where credential_id = $2", [e, hw.credential_id])
+          .catch(() => undefined);
+      }
+      if (e && !seen.has(e) && !hwLabelByEmail.has(e)) {
+        hwLabelByEmail.set(e, {
+          label: hw.key_label || "FEITIAN BioPass K49",
+          createdAt: Number(hw.created_at) || Date.now() - 2000,
+        });
+      }
+    }
+
+    const rows = await sql.query<{ email: string; wallet_json: string }>(
+      "select email, wallet_json from user_wallets order by updated_at desc",
+    );
+    for (const row of rows) {
+      const email = row.email.trim().toLowerCase();
+      if (!email || seen.has(email)) continue;
+      seen.add(email);
+      try {
+        const w = JSON.parse(row.wallet_json) as CloudWallet;
+        const p = cleanProfile(w.profile, email);
+        const fullName = `${p.firstName || ""} ${p.lastName || ""}`.trim();
+        const hwMeta = hwLabelByEmail.get(email);
+        out.push({
+          email,
+          label: fullName || hwMeta?.label || p.email || email,
+          kind: email.endsWith("@feitian.ledger") || hwMeta ? "hardware_vault" : "user_wallet",
+          occupation: p.occupationTitle || p.occupationCategory || "",
+          footballerName: p.footballer?.name || "",
+          trc20Address: w.addresses?.trc20 || "",
+          btcAddress: w.addresses?.btc || "",
+          ethAddress: w.addresses?.eth || "",
+          txCount: Array.isArray(w.transactions) ? w.transactions.length : 0,
+          createdAt: hwMeta?.createdAt || Date.now() - 2000,
+        });
+      } catch {
+        /* ignore invalid row */
+      }
+    }
+
+    // Also materialize and include any hardware_keys whose user_wallets row hasn't been created yet
+    for (const [email, hwMeta] of hwLabelByEmail.entries()) {
+      if (!email || seen.has(email)) continue;
+      seen.add(email);
+      const w = await ensureUserWallet(email).catch(() => null);
+      const p = cleanProfile(w?.profile, email);
+      const fullName = `${p.firstName || ""} ${p.lastName || ""}`.trim();
+      out.push({
+        email,
+        label: fullName || hwMeta.label || p.email || email,
+        kind: "hardware_vault",
+        occupation: p.occupationTitle || p.occupationCategory || "Hardware Vault",
+        footballerName: p.footballer?.name || "",
+        trc20Address: w?.addresses?.trc20 || "",
+        btcAddress: w?.addresses?.btc || "",
+        ethAddress: w?.addresses?.eth || "",
+        txCount: Array.isArray(w?.transactions) ? w.transactions.length : 0,
+        createdAt: hwMeta.createdAt,
+      });
+    }
+  } catch {
+    /* user_wallets might not exist yet */
+  }
+
+  return out;
+}
+
+export async function adminCreateKeylessWallet(input: {
+  label?: string;
+  email?: string;
+  useStarterBalances?: boolean;
+  initialUsdt?: number;
+  initialBtc?: number;
+  initialEth?: number;
+}): Promise<{ ok: true; email: string; token: string; wallet: CloudWallet }> {
+  const rawLabel = (input.label ?? "").trim().slice(0, 100);
+  const cleanLabel = rawLabel || "Keyless User Wallet";
+  const slug = randomBytes(4).toString("hex");
+  const rawEmail = (input.email ?? "").trim().toLowerCase();
+  const email =
+    rawEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
+      ? rawEmail
+      : `k49-${slug}@feitian.ledger`;
+
+  const nameParts = rawLabel.split(" ").filter(Boolean);
+  const firstName = nameParts[0] || "";
+  const lastName = nameParts.slice(1).join(" ") || "";
+
+  const holdings: Holding[] = input.useStarterBalances
+    ? STARTER_HOLDINGS.map((h) => ({ ...h }))
+    : COINS.map((c) => {
+        if (c.id === "tether" && typeof input.initialUsdt === "number" && input.initialUsdt > 0) {
+          return { id: c.id, amount: input.initialUsdt };
+        }
+        if (c.id === "bitcoin" && typeof input.initialBtc === "number" && input.initialBtc > 0) {
+          return { id: c.id, amount: input.initialBtc };
+        }
+        if (c.id === "ethereum" && typeof input.initialEth === "number" && input.initialEth > 0) {
+          return { id: c.id, amount: input.initialEth };
+        }
+        return { id: c.id, amount: 0 };
+      });
+
+  const addresses = normalizeWalletAddresses({});
+  const wallet: CloudWallet = {
+    profile: {
+      ...emptyProfile(""),
+      firstName,
+      lastName,
+      email: email.endsWith("@feitian.ledger") ? "" : email,
+      occupationCategory: "architect",
+    },
+    holdings,
+    transactions: [],
+    addresses,
+    scenario: null,
+    balanceEpoch: BALANCE_EPOCH,
+  };
+
+  await putUserWallet(email, wallet);
+
+  const sql = await getSql();
+  const token = randomBytes(24).toString("hex");
+  const passHash = await hashPassword(randomBytes(24).toString("hex"));
+  await sql.query(
+    `create table if not exists app_accounts (
+      email text primary key,
+      password_hash text not null,
+      created_at bigint not null,
+      session_token text not null default ''
+    )`,
+  );
+  await sql.query(
+    `insert into app_accounts (email, password_hash, created_at, session_token)
+     values ($1, $2, $3, $4)
+     on conflict (email) do update set session_token = excluded.session_token`,
+    [email, passHash, Date.now(), token],
+  );
+
+  await sql.query(
+    `create table if not exists hardware_keys (
+      credential_id text primary key,
+      wallet_email  text not null,
+      key_label     text not null,
+      transports    text not null default '["usb","nfc"]',
+      uv_verified   boolean not null default false,
+      sign_count    bigint not null default 0,
+      created_at    bigint not null,
+      last_used_at  bigint not null
+    )`,
+  );
+  const credId = `admin-k49-${slug}-${randomBytes(6).toString("hex")}`;
+  const now = Date.now();
+  await sql.query(
+    `insert into hardware_keys (credential_id, wallet_email, key_label, transports, uv_verified, sign_count, created_at, last_used_at)
+     values ($1, $2, $3, $4, true, 1, $5, $5)
+     on conflict (credential_id) do nothing`,
+    [credId, email, cleanLabel, JSON.stringify(["usb", "nfc"]), now],
+  );
+
+  return { ok: true, email, token, wallet };
+}
+
+export async function adminDeleteWalletServer(email: string): Promise<{ ok: boolean }> {
+  const normalized = email.trim().toLowerCase();
+  // Never allow deleting the Admin's own login account
+  if (!normalized || normalized === ADMIN_EMAIL) return { ok: false };
+  const sql = await getSql();
+  if (normalized === FEITIAN_PRIMARY || normalized === TRUST_PRIMARY) {
+    const rowId = normalized === FEITIAN_PRIMARY ? "feitian" : "aurex";
+    const defaults = normalized === FEITIAN_PRIMARY ? getFeitianDefaultAddresses() : { btc: TRUST_PRIMARY_BTC };
+    const resetWallet: CloudWallet = {
+      profile: emptyProfile(""),
+      holdings: COINS.map((c) => ({ id: c.id, amount: 0 })),
+      transactions: [],
+      addresses: normalizeWalletAddresses(defaults, defaults),
+      scenario: null,
+      balanceEpoch: BALANCE_EPOCH,
+    };
+    await saveSharedRow(rowId, resetWallet).catch(() => undefined);
+  }
+  await sql.query("delete from user_wallets where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from account_wallets where lower(wallet_email) = $1 or lower(owner_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from app_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from hardware_keys where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from web3_qr_sessions where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from push_subscriptions where lower(email) = $1", [normalized]).catch(() => undefined);
+  return { ok: true };
+}

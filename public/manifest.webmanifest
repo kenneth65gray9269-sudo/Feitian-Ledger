@@ -1,0 +1,36 @@
+{
+  "id": "/",
+  "name": "FEITIAN LEDGER",
+  "short_name": "FEITIAN LEDGER",
+  "description": "Hardware-gated cold storage vault for Feitian BioPass FIDO2 K49.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#06090E",
+  "theme_color": "#06090E",
+  "prefer_related_applications": false,
+  "lang": "en",
+  "categories": ["finance", "security", "utilities"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
