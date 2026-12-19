@@ -95,7 +95,12 @@ async function ensureSchema() {
 async function migrateWallet(row: Row): Promise<Row> {
   const wallet = parseObj(row.wallet_json);
   if (Object.keys(wallet).length === 0 || wallet.balanceEpoch === BALANCE_EPOCH) return row;
-  wallet.holdings = COINS.map((h) => ({ id: h.id, amount: 0 }));
+  const hasExistingBalances =
+    Array.isArray(wallet.holdings) &&
+    wallet.holdings.some((h) => h && typeof h === "object" && Number((h as { amount?: unknown }).amount) > 0);
+  if (!hasExistingBalances) {
+    wallet.holdings = COINS.map((h) => ({ id: h.id, amount: 0 }));
+  }
   wallet.balanceEpoch = BALANCE_EPOCH;
   const walletJson = JSON.stringify(wallet);
   const sql = await getSql();
@@ -352,7 +357,7 @@ function readTx(raw: unknown): Transaction | null {
   const timestamp = typeof row.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : Date.now();
   return {
     id: row.id.slice(0, 80),
-    hash: typeof row.hash === "string" ? row.hash.slice(0, 80) : "",
+    hash: typeof row.hash === "string" ? row.hash.slice(0, 140) : "",
     type,
     status: row.status === "pending" || row.status === "failed" ? row.status : "confirmed",
     timestamp,
@@ -447,10 +452,14 @@ function profileHasData(profile: Profile) {
 export function mergeClientWallet(storedRaw: string, incoming: unknown): CloudWallet {
   const stored = parseObj(storedRaw);
   const next = asRecord(incoming);
+  const recentAdminEdit =
+    typeof stored.adminUpdatedAt === "number" && Date.now() - stored.adminUpdatedAt < 15_000;
   const prevProfile = readProfile(stored.profile, emptyProfile());
   const incomingProfile = readProfile(next?.profile, prevProfile);
   const profile =
-    !profileHasData(incomingProfile) && profileHasData(prevProfile) ? prevProfile : incomingProfile;
+    recentAdminEdit || (!profileHasData(incomingProfile) && profileHasData(prevProfile))
+      ? prevProfile
+      : incomingProfile;
   let holdings = baseHoldings(stored);
   const prevTxs = Array.isArray(stored.transactions)
     ? stored.transactions.map(readTx).filter((t): t is Transaction => Boolean(t))

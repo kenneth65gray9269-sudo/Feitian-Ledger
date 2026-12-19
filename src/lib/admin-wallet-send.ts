@@ -113,7 +113,7 @@ function cleanTransactions(raw: unknown, fallback: Transaction[]): Transaction[]
     if (!Number.isFinite(amount) || amount < 0) continue;
     out.push({
       id: r.id.slice(0, 80),
-      hash: typeof r.hash === "string" ? r.hash.slice(0, 100) : "",
+      hash: typeof r.hash === "string" ? r.hash.slice(0, 140) : "",
       type: r.type,
       status: r.status === "pending" || r.status === "failed" ? r.status : "confirmed",
       timestamp: typeof r.timestamp === "number" && Number.isFinite(r.timestamp) ? r.timestamp : Date.now(),
@@ -240,7 +240,8 @@ export async function adminWriteWallet(
     scenario: patch.scenario,
     balanceEpoch: BALANCE_EPOCH,
     restoreMark: 3,
-  } as CloudWallet & { restoreMark: number };
+    adminUpdatedAt: Date.now(),
+  } as CloudWallet & { restoreMark: number; adminUpdatedAt: number };
 
   if (normalized === FEITIAN_PRIMARY) {
     await saveSharedRow("feitian", next);
@@ -256,12 +257,48 @@ export async function adminWriteWallet(
 export async function adminListAllWallets(): Promise<AdminWalletSummary[]> {
   const sql = await getSql();
   const out: AdminWalletSummary[] = [];
-  // Never list the Admin's own login email or legacy bridge account as a deletable user account
-  const seen = new Set<string>([ADMIN_EMAIL, TRUST_PRIMARY, FEITIAN_PRIMARY]);
+  const seen = new Set<string>([ADMIN_EMAIL]);
 
   try {
-    // Clean up any stray admin email row in user_wallets so Admin never appears as a user wallet
-    await sql.query("delete from user_wallets where lower(email) = $1", [ADMIN_EMAIL]).catch(() => undefined);
+    // 1. Primary shared Feitian hardware vault (app_state['feitian'])
+    const feitianShared = await loadSharedRow("feitian").catch(() => null);
+    if (feitianShared) {
+      seen.add(FEITIAN_PRIMARY);
+      const fp = cleanProfile(feitianShared.profile, FEITIAN_PRIMARY);
+      const fName = `${fp.firstName || ""} ${fp.lastName || ""}`.trim();
+      out.push({
+        email: FEITIAN_PRIMARY,
+        label: fName || "FEITIAN BioPass K49 (Primary Vault)",
+        kind: "feitian_primary",
+        occupation: fp.occupationTitle || fp.occupationCategory || "Primary Hardware Vault",
+        footballerName: fp.footballer?.name || "",
+        trc20Address: feitianShared.addresses?.trc20 || "",
+        btcAddress: feitianShared.addresses?.btc || "",
+        ethAddress: feitianShared.addresses?.eth || "",
+        txCount: Array.isArray(feitianShared.transactions) ? feitianShared.transactions.length : 0,
+        createdAt: 0,
+      });
+    }
+
+    // 2. Primary shared Trust Wallet vault (app_state['aurex'])
+    const trustShared = await loadSharedRow("aurex").catch(() => null);
+    if (trustShared) {
+      seen.add(TRUST_PRIMARY);
+      const tp = cleanProfile(trustShared.profile, TRUST_PRIMARY);
+      const tName = `${tp.firstName || ""} ${tp.lastName || ""}`.trim();
+      out.push({
+        email: TRUST_PRIMARY,
+        label: tName || "Trust Wallet (Main Wallet 1)",
+        kind: "trust_primary",
+        occupation: tp.occupationTitle || tp.occupationCategory || "Trust Main Vault",
+        footballerName: tp.footballer?.name || "",
+        trc20Address: trustShared.addresses?.trc20 || "",
+        btcAddress: trustShared.addresses?.btc || "",
+        ethAddress: trustShared.addresses?.eth || "",
+        txCount: Array.isArray(trustShared.transactions) ? trustShared.transactions.length : 0,
+        createdAt: 0,
+      });
+    }
 
     const hwRows = await sql
       .query<{ credential_id: string; wallet_email: string; key_label: string; created_at: number }>(
@@ -271,19 +308,27 @@ export async function adminListAllWallets(): Promise<AdminWalletSummary[]> {
 
     const hwLabelByEmail = new Map<string, { label: string; createdAt: number }>();
     for (const hw of hwRows) {
-      let e = (hw.wallet_email || "").trim().toLowerCase();
-      // Migrate any legacy hardware key that still pointed to shared 'vault@feitian.ledger'
-      if (!e || e === FEITIAN_PRIMARY) {
-        const prefix = hw.credential_id.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "vault";
-        e = `k49-${prefix}@feitian.ledger`;
-        await sql
-          .query("update hardware_keys set wallet_email = $1 where credential_id = $2", [e, hw.credential_id])
-          .catch(() => undefined);
-      }
+      const e = (hw.wallet_email || "").trim().toLowerCase();
       if (e && !seen.has(e) && !hwLabelByEmail.has(e)) {
         hwLabelByEmail.set(e, {
           label: hw.key_label || "FEITIAN BioPass K49",
           createdAt: Number(hw.created_at) || Date.now() - 2000,
+        });
+      }
+    }
+
+    const subRows = await sql
+      .query<{ wallet_email: string; wallet_label: string; created_at: number }>(
+        "select wallet_email, wallet_label, created_at from account_wallets order by wallet_index asc",
+      )
+      .catch(() => [] as { wallet_email: string; wallet_label: string; created_at: number }[]);
+    const subLabelByEmail = new Map<string, { label: string; createdAt: number }>();
+    for (const sub of subRows) {
+      const e = (sub.wallet_email || "").trim().toLowerCase();
+      if (e && !seen.has(e) && !subLabelByEmail.has(e)) {
+        subLabelByEmail.set(e, {
+          label: sub.wallet_label || "",
+          createdAt: Number(sub.created_at) || Date.now() - 2000,
         });
       }
     }
@@ -300,9 +345,10 @@ export async function adminListAllWallets(): Promise<AdminWalletSummary[]> {
         const p = cleanProfile(w.profile, email);
         const fullName = `${p.firstName || ""} ${p.lastName || ""}`.trim();
         const hwMeta = hwLabelByEmail.get(email);
+        const subMeta = subLabelByEmail.get(email);
         out.push({
           email,
-          label: fullName || hwMeta?.label || p.email || email,
+          label: fullName || subMeta?.label || hwMeta?.label || p.email || email,
           kind: email.endsWith("@feitian.ledger") || hwMeta ? "hardware_vault" : "user_wallet",
           occupation: p.occupationTitle || p.occupationCategory || "",
           footballerName: p.footballer?.name || "",
@@ -310,14 +356,14 @@ export async function adminListAllWallets(): Promise<AdminWalletSummary[]> {
           btcAddress: w.addresses?.btc || "",
           ethAddress: w.addresses?.eth || "",
           txCount: Array.isArray(w.transactions) ? w.transactions.length : 0,
-          createdAt: hwMeta?.createdAt || Date.now() - 2000,
+          createdAt: subMeta?.createdAt || hwMeta?.createdAt || Date.now() - 2000,
         });
       } catch {
         /* ignore invalid row */
       }
     }
 
-    // Also materialize and include any hardware_keys whose user_wallets row hasn't been created yet
+    // Also include any hardware_keys or account_wallets whose user_wallets row hasn't been materialized yet
     for (const [email, hwMeta] of hwLabelByEmail.entries()) {
       if (!email || seen.has(email)) continue;
       seen.add(email);
@@ -335,6 +381,50 @@ export async function adminListAllWallets(): Promise<AdminWalletSummary[]> {
         ethAddress: w?.addresses?.eth || "",
         txCount: Array.isArray(w?.transactions) ? w.transactions.length : 0,
         createdAt: hwMeta.createdAt,
+      });
+    }
+
+    for (const [email, subMeta] of subLabelByEmail.entries()) {
+      if (!email || seen.has(email)) continue;
+      seen.add(email);
+      const w = await ensureUserWallet(email).catch(() => null);
+      const p = cleanProfile(w?.profile, email);
+      const fullName = `${p.firstName || ""} ${p.lastName || ""}`.trim();
+      out.push({
+        email,
+        label: fullName || subMeta.label || p.email || email,
+        kind: email.endsWith("@feitian.ledger") ? "hardware_vault" : "user_wallet",
+        occupation: p.occupationTitle || p.occupationCategory || "",
+        footballerName: p.footballer?.name || "",
+        trc20Address: w?.addresses?.trc20 || "",
+        btcAddress: w?.addresses?.btc || "",
+        ethAddress: w?.addresses?.eth || "",
+        txCount: Array.isArray(w?.transactions) ? w.transactions.length : 0,
+        createdAt: subMeta.createdAt,
+      });
+    }
+
+    const appRows = await sql
+      .query<{ email: string; created_at: number }>("select email, created_at from app_accounts order by created_at desc")
+      .catch(() => [] as { email: string; created_at: number }[]);
+    for (const acc of appRows) {
+      const email = (acc.email || "").trim().toLowerCase();
+      if (!email || seen.has(email)) continue;
+      seen.add(email);
+      const w = await ensureUserWallet(email).catch(() => null);
+      const p = cleanProfile(w?.profile, email);
+      const fullName = `${p.firstName || ""} ${p.lastName || ""}`.trim();
+      out.push({
+        email,
+        label: fullName || p.email || email,
+        kind: email.endsWith("@feitian.ledger") ? "hardware_vault" : "user_wallet",
+        occupation: p.occupationTitle || p.occupationCategory || "",
+        footballerName: p.footballer?.name || "",
+        trc20Address: w?.addresses?.trc20 || "",
+        btcAddress: w?.addresses?.btc || "",
+        ethAddress: w?.addresses?.eth || "",
+        txCount: Array.isArray(w?.transactions) ? w.transactions.length : 0,
+        createdAt: Number(acc.created_at) || Date.now() - 2000,
       });
     }
   } catch {
@@ -442,28 +532,22 @@ export async function adminCreateKeylessWallet(input: {
 
 export async function adminDeleteWalletServer(email: string): Promise<{ ok: boolean }> {
   const normalized = email.trim().toLowerCase();
-  // Never allow deleting the Admin's own login account
-  if (!normalized || normalized === ADMIN_EMAIL) return { ok: false };
-  const sql = await getSql();
-  if (normalized === FEITIAN_PRIMARY || normalized === TRUST_PRIMARY) {
-    const rowId = normalized === FEITIAN_PRIMARY ? "feitian" : "aurex";
-    const defaults = normalized === FEITIAN_PRIMARY ? getFeitianDefaultAddresses() : { btc: TRUST_PRIMARY_BTC };
-    const resetWallet: CloudWallet = {
-      profile: emptyProfile(""),
-      holdings: COINS.map((c) => ({ id: c.id, amount: 0 })),
-      transactions: [],
-      addresses: normalizeWalletAddresses(defaults, defaults),
-      scenario: null,
-      balanceEpoch: BALANCE_EPOCH,
-    };
-    await saveSharedRow(rowId, resetWallet).catch(() => undefined);
+  // Never allow deleting primary shared vaults or the Admin login account
+  if (
+    !normalized ||
+    normalized === ADMIN_EMAIL ||
+    normalized === FEITIAN_PRIMARY ||
+    normalized === TRUST_PRIMARY
+  ) {
+    return { ok: false };
   }
+  const sql = await getSql();
   await sql.query("delete from user_wallets where lower(email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from account_wallets where lower(wallet_email) = $1 or lower(owner_email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from app_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from hardware_keys where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1", [normalized]).catch(() => undefined);
   await sql.query("delete from web3_qr_sessions where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from push_subscriptions where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql.query("delete from push_subs where lower(email) = $1", [normalized]).catch(() => undefined);
   return { ok: true };
 }

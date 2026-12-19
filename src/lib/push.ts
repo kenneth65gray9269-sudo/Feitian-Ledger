@@ -8,7 +8,7 @@ const subInput = z.object({
     p256dh: z.string().min(1).max(255),
     auth: z.string().min(1).max(255),
   }),
-  email: z.string().max(80).optional(),
+  email: z.string().max(160).optional(),
 });
 
 export const getPushPublicKey = createServerFn({ method: "GET" }).handler(async () => {
@@ -40,15 +40,15 @@ export const runDueAlerts = createServerFn({ method: "POST" })
 export const notifyWalletMove = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      email: z.string().max(80),
-      token: z.string().max(200),
+      email: z.string().max(160),
+      token: z.string().max(240),
       direction: z.enum(["sent", "received"]),
       symbol: z.string().max(16),
       amount: z.number().positive().max(1e15),
       usd: z.number().min(0).max(1e15),
       counterparty: z.string().max(180),
-      network: z.string().max(40),
-      hash: z.string().max(80),
+      network: z.string().max(60),
+      hash: z.string().max(160),
     }),
   )
   .handler(async ({ data }) => {

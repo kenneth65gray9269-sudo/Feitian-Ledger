@@ -717,18 +717,30 @@ export function WalletAssetScreen({ id }: { id: string }) {
           </div>
         </div>
 
-        {/* Sticky Buy Bar */}
-        <div className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-xl px-4 pb-2 sm:bottom-4">
-          <Button
-            type="button"
-            onClick={() => {
-              window.history.pushState({}, "", `/wallet/buy?coin=${encodeURIComponent(coin.id)}`);
-              void navigate({ to: "/wallet/buy" });
-            }}
-            className="h-12 w-full rounded-full bg-[#05d18c] font-display text-sm font-bold text-black hover:bg-[#05d18c]/90"
-          >
-            {copy.wallet.buy}
-          </Button>
+        {/* Sticky Buy & Swap Bar aligned with HSM Desktop Rail */}
+        <div className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-2xl px-4 pb-2 sm:bottom-4 lg:left-64">
+          <div className="grid grid-cols-2 gap-3">
+            <Button
+              type="button"
+              onClick={() => {
+                window.history.pushState({}, "", `/wallet/buy?coin=${encodeURIComponent(coin.id)}`);
+                void navigate({ to: "/wallet/buy" });
+              }}
+              className="h-12 w-full rounded-xl bg-[#05d18c] font-display text-sm font-bold text-black hover:bg-[#05d18c]/90"
+            >
+              {copy.wallet.buy}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                window.history.pushState({}, "", `/wallet/swap?coin=${encodeURIComponent(coin.id)}`);
+                void navigate({ to: "/wallet/swap" });
+              }}
+              className="h-12 w-full rounded-xl border border-white/15 bg-[#0c1320] font-display text-sm font-bold text-white hover:bg-[#131d2f]"
+            >
+              Swap / Sell
+            </Button>
+          </div>
         </div>
       </div>
     </WalletShell>

@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowDown, Check } from "lucide-react";
+import { ArrowDown, Check, ExternalLink } from "lucide-react";
+import { toast } from "sonner";
 import { CoinIcon } from "@/components/coin-icon";
+import { ExplorerSheet } from "@/components/explorer-sheet";
+import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
+import { saveCloudNow } from "@/lib/cloud-sync";
 import { COIN_BY_ID, COINS, swapFeeRate, usdPrice } from "@/lib/coins";
 import { formatAmount, formatDuration, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { ETH_BTC_SWAP_MS, holdingAmount, useWallet } from "@/lib/store";
+import { showLocalWalletNotification } from "@/lib/send-pipeline";
+import { ETH_BTC_SWAP_MS, holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { track } from "@/lib/live";
 import { SwapMarkets } from "@/screens/swap-markets";
@@ -37,6 +42,9 @@ export function WalletSwapScreen() {
   const [error, setError] = useState("");
   const [hash, setHash] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [completedTx, setCompletedTx] = useState<Transaction | null>(null);
+  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<"markets" | "trade">("trade");
 
@@ -124,6 +132,16 @@ export function WalletSwapScreen() {
       ].join("\n"),
     );
     setHash(res.tx.hash);
+    setCompletedTx(res.tx);
+    saveCloudNow();
+    const swapTitle = `Swapped ${formatAmount(pay)} ${from?.symbol ?? ""} → ${formatAmount(receive, 6)} ${to?.symbol ?? ""}`;
+    toast.success(swapTitle, { description: formatUsdFull(usd) });
+    showLocalWalletNotification({
+      title: swapTitle,
+      body: `${formatUsdFull(usd)} · ${res.tx.network ?? ""}`,
+      tag: `feitian-swap-${res.tx.hash}`,
+      url: "/wallet/activity",
+    });
     if (res.tx.status === "pending") {
       setPendingId(res.tx.id);
       setStep("pending");
@@ -144,6 +162,8 @@ export function WalletSwapScreen() {
 
   return (
     <WalletShell title={copy.wallet.swap}>
+      <ExplorerSheet tx={activePending ?? completedTx} open={explorerOpen} onOpenChange={setExplorerOpen} />
+      <TransactionDetailSheet tx={activePending ?? completedTx} open={receiptOpen} onOpenChange={setReceiptOpen} />
       <div className="mx-auto w-full max-w-2xl px-4 py-8">
         <button type="button" onClick={() => setView("markets")} className="text-sm text-muted">
           Markets
@@ -280,7 +300,16 @@ export function WalletSwapScreen() {
               </span>
             </div>
             <p className="mt-3 max-w-xs break-all font-mono text-xs text-muted">{hash}</p>
-            <Button asChild variant="solid" className="mt-8 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-6 w-full gap-2"
+              onClick={() => setExplorerOpen(true)}
+            >
+              <span>Inspect Vault & Tx on Block Explorer</span>
+              <ExternalLink className="size-4" />
+            </Button>
+            <Button asChild variant="solid" className="mt-2.5 w-full">
               <Link to="/wallet">{copy.wallet.done}</Link>
             </Button>
           </div>
@@ -302,7 +331,24 @@ export function WalletSwapScreen() {
               </span>
             </div>
             <p className="mt-3 max-w-xs break-all font-mono text-xs text-muted">{hash}</p>
-            <Button asChild variant="solid" className="mt-8 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-6 w-full gap-2"
+              onClick={() => setExplorerOpen(true)}
+            >
+              <span>Inspect Vault & Tx on Block Explorer</span>
+              <ExternalLink className="size-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="mt-2 w-full text-xs text-muted"
+              onClick={() => setReceiptOpen(true)}
+            >
+              View Transaction Receipt
+            </Button>
+            <Button asChild variant="solid" className="mt-2 w-full">
               <Link to="/wallet">{copy.wallet.done}</Link>
             </Button>
           </div>

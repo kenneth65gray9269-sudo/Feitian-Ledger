@@ -1,13 +1,14 @@
 import { create } from "zustand";
 
-/** Wall-clock length of the visual send progress sweep. */
-export const SEND_PIPELINE_MS = 1_200;
+/** Wall-clock length of the unified 7-step send progress sweep across both wallets. */
+export const SEND_PIPELINE_MS = 3_500;
 
 export interface BroadcastBannerItem {
   coinId: string;
   symbol: string;
   amount: number;
   hash: string;
+  direction?: "sent" | "received";
   until: number;
 }
 

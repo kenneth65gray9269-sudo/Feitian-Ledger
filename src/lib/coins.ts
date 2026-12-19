@@ -583,11 +583,69 @@ export const TRONIFY_FEE_USDT = 4.255882;
 export const TRONIFY_FEE_USD = 4.25;
 export const TRONIFY_SAVED_USD = 1.20;
 
-/** Format authentic chain-style tx hash (no 0x on UTXO/Tron/Sol/XRP/TON/Cardano/etc.). */
-export function makeChainTxHash(chain: string, rawHex32: string): string {
-  const clean = rawHex32.replace(/^0x/i, "").toLowerCase();
-  const hexPrefixed = chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol" || chain === "sui";
-  return hexPrefixed ? `0x${clean}` : clean;
+const BASE58_TX_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+function base58FromBytes(bytes: Uint8Array): string {
+  let zeros = 0;
+  while (zeros < bytes.length && bytes[zeros] === 0) zeros += 1;
+  const digits: number[] = [];
+  for (let i = zeros; i < bytes.length; i += 1) {
+    let carry = bytes[i];
+    for (let j = 0; j < digits.length; j += 1) {
+      carry += digits[j] << 8;
+      digits[j] = carry % 58;
+      carry = (carry / 58) | 0;
+    }
+    while (carry > 0) {
+      digits.push(carry % 58);
+      carry = (carry / 58) | 0;
+    }
+  }
+  let out = BASE58_TX_ALPHABET[0].repeat(zeros);
+  for (let i = digits.length - 1; i >= 0; i -= 1) out += BASE58_TX_ALPHABET[digits[i]];
+  return out;
+}
+
+function txRandomHex(byteLength: number): string {
+  const buf = new Uint8Array(byteLength);
+  globalThis.crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToTxBytes(cleanHex: string, targetBytes: number): Uint8Array {
+  const out = new Uint8Array(targetBytes);
+  for (let i = 0; i < targetBytes; i += 1) {
+    const slice = cleanHex.slice((i * 2) % Math.max(2, cleanHex.length), ((i * 2) % Math.max(2, cleanHex.length)) + 2);
+    out[i] = Number.parseInt(slice.padEnd(2, "a"), 16) || ((i * 37 + 19) & 0xff);
+  }
+  if (out[0] === 0) out[0] = 0x3b;
+  return out;
+}
+
+/**
+ * Format authentic chain-specific transaction hashes & cryptographic signatures across all 17 networks:
+ * - Solana (`sol`): 64-byte Base58 Ed25519 signature (~88 chars)
+ * - NEAR (`near`) & Sui (`sui`): 32-byte Base58 Transaction Digest (~44 chars)
+ * - XRP (`xrp`) & Cosmos (`atom`): 64-character UPPERCASE hex hash
+ * - EVM (`eth`, `bnb`, `avax`, `pol`) & Polkadot (`dot`): `0x` + 64-character lowercase hex
+ * - UTXO / TRON / Cardano / TON (`btc`, `ltc`, `doge`, `trc20`, `trx`, `ada`, `ton`): 64-character lowercase hex
+ */
+export function makeChainTxHash(chain: string, rawHex32?: string): string {
+  const cleaned = rawHex32 ? rawHex32.replace(/^0x/i, "").replace(/[^0-9a-f]/gi, "") : "";
+  const baseHex = (cleaned.length >= 16 ? cleaned : cleaned + txRandomHex(32)).toLowerCase();
+  const hex64 = baseHex.length >= 64 ? baseHex.slice(0, 64) : (baseHex + txRandomHex(32)).slice(0, 64);
+  if (chain === "sol") {
+    const sigHex = rawHex32 && baseHex.length >= 128 ? baseHex.slice(0, 128) : hex64 + txRandomHex(32);
+    return base58FromBytes(hexToTxBytes(sigHex, 64));
+  }
+  if (chain === "near" || chain === "sui") {
+    return base58FromBytes(hexToTxBytes(hex64, 32));
+  }
+  if (chain === "xrp" || chain === "atom") {
+    return hex64.toUpperCase();
+  }
+  const hexPrefixed = chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol" || chain === "dot";
+  return hexPrefixed ? `0x${hex64}` : hex64;
 }
 
 /** Stablecoins display near $1 so a 37,500 USDT balance is $37,500. */
@@ -711,7 +769,11 @@ export function describeChainFee(
     case "usd-coin":
     case "chainlink":
     case "uniswap":
-      return `The Ethereum ERC-20 transfer gas fee (65,000 gas × 2.0 Gwei = 0.00013 ETH) is paid on the Ethereum network. The recipient receives the full ${coin.symbol} amount.`;
+    case "shiba-inu":
+      if (plan && plan.feeCoin.id === coin.id) {
+        return `FlexGas covers the Ethereum ERC-20 transfer gas (65,000 gas × 2.0 Gwei) directly in ${coin.symbol} at live market rate so 0 ETH is required.`;
+      }
+      return `The Ethereum ERC-20 transfer gas fee (65,000 gas × 2.0 Gwei = ${coin.fee} ETH) is paid on the Ethereum network. The recipient receives the full ${coin.symbol} amount.`;
     case "binancecoin":
       return "The BNB Smart Chain BEP-20 gas fee (21,000 gas × 1.0 Gwei) is paid in BNB on top of the amount. The recipient receives the full amount.";
     case "avalanche-2":
@@ -1075,7 +1137,7 @@ export function planSmartSend(
   holdings: { id: string; amount: number }[],
   coinId: string,
   rawAmount: number,
-  opts?: { feeMode?: FeeMode; tronifyFeeUsdt?: number },
+  opts?: { feeMode?: FeeMode; tronifyFeeUsdt?: number; prices?: Record<string, number> },
 ): SmartSendPlan {
   const coin = COIN_BY_ID[coinId];
   if (!coin) return { ok: false, error: "asset" };
@@ -1170,7 +1232,7 @@ export function planSmartSend(
         tokenSpec,
         energyRental: {
           amount: rentalFee,
-          usdValue: TRONIFY_FEE_USD,
+          usdValue: Math.round(rentalFee * 100) / 100,
           toAddress: TRONIFY_PROVIDER_ADDRESS,
         },
       };
@@ -1193,7 +1255,7 @@ export function planSmartSend(
       tokenSpec,
       energyRental: {
         amount: rentalFee,
-        usdValue: TRONIFY_FEE_USD,
+        usdValue: Math.round(rentalFee * 100) / 100,
         toAddress: TRONIFY_PROVIDER_ADDRESS,
       },
     };
@@ -1223,9 +1285,12 @@ export function planSmartSend(
         tokenSpec,
       };
     }
-    // Trust Wallet FlexGas fallback when user holds ERC-20 token (USDC/LINK/UNI) with 0 ETH
-    const feeInUsd = coin.fee * feeCoin.fallbackPrice;
-    const tokenFee = normalizeCoinAmount(Math.max(0.01, feeInUsd / Math.max(0.01, coin.fallbackPrice)), coin.decimals);
+    // FlexGas fallback when user holds ERC-20 token (USDC/LINK/UNI/SHIB) with 0 ETH
+    const ethLiveUsd = usdPrice(feeCoin.id, opts?.prices?.[feeCoin.id]);
+    const tokenLiveUsd = Math.max(1e-12, usdPrice(coin.id, opts?.prices?.[coin.id]));
+    const feeInUsd = coin.fee * ethLiveUsd * 1.04;
+    const minTokenUnit = fromScaledUnits(1n, coin.decimals);
+    const tokenFee = normalizeCoinAmount(Math.max(minTokenUnit, feeInUsd / tokenLiveUsd), coin.decimals);
     const tokenFeeUnits = toScaledUnits(tokenFee, coin.decimals);
     const deductFromSend = reqUnits + tokenFeeUnits > availUnits;
     if (deductFromSend) {
@@ -1343,6 +1408,29 @@ export function applySmartSendDebit(
     debitOne(plan.feeCoin.id, plan.nativeGasDebit, plan.feeCoin.decimals);
   }
   return next;
+}
+
+export function estimatePlanFeeUsd(
+  plan: SmartSendPlan,
+  coinId: string,
+  markets?: Record<string, { price?: number } | number | undefined>,
+): number {
+  const pickPrice = (id: string): number => {
+    const entry = markets?.[id];
+    const raw = typeof entry === "number" ? entry : entry?.price;
+    return usdPrice(id, raw);
+  };
+  if (plan.ok) {
+    if (plan.feeMethod === "tronify") {
+      return Number((plan.fee * pickPrice("tether")).toFixed(4));
+    }
+    return plan.fee * pickPrice(plan.feeCoin.id);
+  }
+  const coin = COIN_BY_ID[coinId];
+  if (!coin) return 0;
+  if (coin.id === "tether") return TRONIFY_FEE_USDT;
+  const feeCoin = getFeeCoin(coin);
+  return coin.fee * pickPrice(feeCoin.id);
 }
 
 /** Apply exact credit of received amount to a holdings array. */

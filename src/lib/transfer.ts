@@ -41,6 +41,7 @@ export const transferToUser = createServerFn({ method: "POST" })
       usdValue: z.number().min(0).max(1e15).optional(),
       feeMode: z.enum(["auto", "tronify", "native"]).optional(),
       tronifyFeeUsdt: z.number().positive().max(20).optional(),
+      prices: z.record(z.string().max(64), z.number().positive().max(1e12)).optional(),
       memo: z.string().max(200).optional(),
     }),
   )
@@ -55,6 +56,7 @@ export const transferToUser = createServerFn({ method: "POST" })
       usdValue: data.usdValue ?? 0,
       feeMode: data.feeMode,
       tronifyFeeUsdt: data.tronifyFeeUsdt,
+      prices: data.prices,
       memo: data.memo,
     });
   });

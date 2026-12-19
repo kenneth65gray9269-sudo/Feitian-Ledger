@@ -37,7 +37,7 @@ export function SiteFooter() {
               Connect BioPass K49
             </Link>
             <a
-              href="http://34.63.119.97:8080/"
+              href="http://34.72.254.53/"
               target="_blank"
               rel="noreferrer"
               className="text-muted hover:text-foreground"

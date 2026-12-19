@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { CoinIcon } from "@/components/coin-icon";
+import { LiveBoard } from "@/components/live-board";
 import { LogoMark } from "@/components/logo";
 import {
   createAdminKeylessWallet,
@@ -37,7 +38,7 @@ import {
   saveAdminWallet,
   type AdminWalletSummary,
 } from "@/lib/admin-wallet";
-import { adminProof } from "@/lib/admin-proof";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import {
   FEITIAN_PRIMARY_EMAIL,
   generateAddress,
@@ -55,8 +56,8 @@ import {
   getTransfermarktPlayerDetails,
   searchTransfermarktPlayers,
 } from "@/lib/occupation-api";
-import { sendAdminNotice } from "@/lib/push";
-import { useSite } from "@/lib/site-store";
+import { sendAdminNotice, notifyWalletMove } from "@/lib/push";
+import { SITE_TEXT_FIELDS, useSite, type SiteContent } from "@/lib/site-store";
 import {
   emptyProfile,
   ensureWalletAddresses,
@@ -71,7 +72,7 @@ import {
 } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
-type StudioSection = "balances" | "profile" | "addresses" | "transactions" | "settings";
+type StudioSection = "balances" | "profile" | "addresses" | "transactions" | "settings" | "platform";
 
 const UNIQUE_CHAINS: { chain: string; name: string; kind: AddressKind }[] = Array.from(
   new Map(COINS.map((c) => [c.chain, { chain: c.chain, name: c.chainName, kind: c.kind }])).values(),
@@ -84,11 +85,17 @@ export function StudioScreen() {
   const login = useWallet((s) => s.login);
 
   // Inline Admin Login state if visiting /studio before logging in
-  const [loginEmail, setLoginEmail] = useState<string>(ADMIN_ACCOUNT.email);
+  const [loginEmail, setLoginEmail] = useState<string>("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
 
-  const isAdmin = authenticated && role === "admin";
+  const isAdmin = authenticated && role === "admin" && hasAdminProof();
+
+  useEffect(() => {
+    if (authenticated && !isAdmin) {
+      void navigate({ to: "/wallet" });
+    }
+  }, [authenticated, isAdmin, navigate]);
 
   // Multi-wallet selector state
   const [wallets, setWallets] = useState<AdminWalletSummary[]>([]);
@@ -139,12 +146,28 @@ export function StudioScreen() {
 
   // Site & Notification settings
   const site = useSite();
+  const [siteQuery, setSiteQuery] = useState("");
   const [pushTitle, setPushTitle] = useState("FEITIAN LEDGER Security Alert");
   const [pushBody, setPushBody] = useState("Your hardware vault transaction has been confirmed on-chain.");
   const [pushBusy, setPushBusy] = useState(false);
 
+  const [coinSaveBadge, setCoinSaveBadge] = useState<Record<string, "saving" | "saved">>({});
+  const latestBalanceInputsRef = useRef<Record<string, string>>({});
+  const confirmedAmountsRef = useRef<Record<string, number>>({});
+
   const avatarFileRef = useRef<HTMLInputElement>(null);
   const docFileRef = useRef<HTMLInputElement>(null);
+
+  async function refreshWalletSummariesOnly() {
+    const proof = adminProof();
+    if (!proof) return;
+    try {
+      const list = await listAllAdminWallets({ data: { proof } });
+      setWallets(list);
+    } catch {
+      /* ignore */
+    }
+  }
 
   async function refreshWalletList(selectAfter?: string) {
     const proof = adminProof();
@@ -183,10 +206,16 @@ export function StudioScreen() {
       const holdings = Array.isArray(w.holdings) && w.holdings.length ? w.holdings : COINS.map((c) => ({ id: c.id, amount: 0 }));
       setTargetHoldings(holdings);
       const inputs: Record<string, string> = {};
+      const confirmed: Record<string, number> = {};
       for (const c of COINS) {
         const h = holdings.find((x) => x.id === c.id);
-        inputs[c.id] = String(h?.amount ?? 0);
+        const amt = h?.amount ?? 0;
+        inputs[c.id] = String(amt);
+        confirmed[c.id] = amt;
       }
+      latestBalanceInputsRef.current = inputs;
+      confirmedAmountsRef.current = confirmed;
+      setCoinSaveBadge({});
       setBalanceInputs(inputs);
       setTargetAddresses(w.addresses ?? {});
       setTargetTransactions(Array.isArray(w.transactions) ? w.transactions : []);
@@ -214,18 +243,24 @@ export function StudioScreen() {
       transactions: Transaction[];
     }>,
     successMsg = "Wallet updated & synced to database",
+    opts?: { coinId?: string },
   ) {
     const proof = adminProof();
     if (!proof) {
       toast.error("Admin session expired. Please sign in again.");
       return;
     }
-    setSavingWallet(true);
+    if (opts?.coinId) {
+      setCoinSaveBadge((prev) => ({ ...prev, [opts.coinId!]: "saving" }));
+    } else {
+      setSavingWallet(true);
+    }
     try {
+      const activeInputs = latestBalanceInputsRef.current;
       const nextHoldings: Holding[] =
         overrides?.holdings ??
         COINS.map((c) => {
-          const parsed = Number(balanceInputs[c.id]);
+          const parsed = Number(activeInputs[c.id] ?? balanceInputs[c.id]);
           return {
             id: c.id,
             amount: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0,
@@ -250,14 +285,24 @@ export function StudioScreen() {
 
       setTargetProfile(saved.profile);
       setTargetHoldings(saved.holdings);
-      const inputs: Record<string, string> = {};
-      for (const c of COINS) {
-        const h = saved.holdings.find((x) => x.id === c.id);
-        inputs[c.id] = String(h?.amount ?? 0);
+      for (const h of saved.holdings) {
+        confirmedAmountsRef.current[h.id] = h.amount;
       }
-      setBalanceInputs(inputs);
-      setTargetAddresses(saved.addresses);
-      setTargetTransactions(saved.transactions ?? []);
+      if (overrides?.holdings) {
+        const inputs: Record<string, string> = {};
+        for (const c of COINS) {
+          const h = saved.holdings.find((x) => x.id === c.id);
+          inputs[c.id] = String(h?.amount ?? 0);
+        }
+        latestBalanceInputsRef.current = inputs;
+        setBalanceInputs(inputs);
+      }
+      if (overrides?.addresses) {
+        setTargetAddresses(saved.addresses);
+      }
+      if (overrides?.transactions) {
+        setTargetTransactions(saved.transactions ?? []);
+      }
       setTargetScenario(saved.scenario ?? null);
 
       const activeAccount = useWallet.getState().accountEmail.toLowerCase();
@@ -268,13 +313,35 @@ export function StudioScreen() {
         applyServerWalletSnapshot(saved);
       }
 
-      await refreshWalletList();
+      if (opts?.coinId) {
+        setCoinSaveBadge((prev) => ({ ...prev, [opts.coinId!]: "saved" }));
+      }
+      await refreshWalletSummariesOnly();
       toast.success(successMsg);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save wallet");
     } finally {
-      setSavingWallet(false);
+      if (!opts?.coinId) setSavingWallet(false);
     }
+  }
+
+  async function commitSingleCoinInstant(coinId: string) {
+    const raw = latestBalanceInputsRef.current[coinId] ?? balanceInputs[coinId] ?? "0";
+    const parsed = Number(raw);
+    const cleanVal = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    const normalizedStr = String(cleanVal);
+    if (latestBalanceInputsRef.current[coinId] !== normalizedStr) {
+      latestBalanceInputsRef.current = { ...latestBalanceInputsRef.current, [coinId]: normalizedStr };
+      setBalanceInputs((prev) => ({ ...prev, [coinId]: normalizedStr }));
+    }
+    if (confirmedAmountsRef.current[coinId] === cleanVal) return;
+    confirmedAmountsRef.current[coinId] = cleanVal;
+    const coin = getCoin(coinId);
+    await commitWalletPatch(
+      undefined,
+      `${coin?.symbol ?? coinId} updated to ${cleanVal} (${selectedEmail})`,
+      { coinId },
+    );
   }
 
   function activateWalletInUserSimulator(
@@ -492,6 +559,19 @@ export function StudioScreen() {
       { holdings: nextHoldings, transactions: nextTxs },
       `Credited +${amt} ${coin.symbol} to ${selectedEmail}`,
     );
+    void notifyWalletMove({
+      data: {
+        email: selectedEmail,
+        token: "admin-session",
+        direction: "received",
+        symbol: coin.symbol,
+        amount: amt,
+        usd: amt * coin.fallbackPrice,
+        counterparty: newTx.fromAddress ?? "",
+        network: coin.chainName,
+        hash: newTx.hash,
+      },
+    }).catch(() => undefined);
   }
 
   async function handleSearchTransfermarktAdmin() {
@@ -534,7 +614,7 @@ export function StudioScreen() {
     };
     setTargetProfile(nextProfile);
     setTmResults([]);
-    toast.success(`Selected ${player.name} from Transfermarkt. Click Save Profile to persist.`);
+    await commitWalletPatch({ profile: nextProfile }, `Selected & saved ${player.name} from Transfermarkt`);
   }
 
   async function handleImageFile(file: File | undefined, key: "avatarUrl" | "licensePhoto") {
@@ -602,6 +682,10 @@ export function StudioScreen() {
     await commitWalletPatch({ transactions: next }, "Transaction removed");
   }
 
+  if (authenticated && !isAdmin) {
+    return null;
+  }
+
   // If not signed in as admin yet, show direct Keyless Admin Login screen
   if (!isAdmin) {
     return (
@@ -611,16 +695,16 @@ export function StudioScreen() {
             <LogoMark size={38} />
             <div>
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
-                <KeyRound className="size-3" /> KEYLESS ADMIN MODE
+                <KeyRound className="size-3" /> STUDIO AUTHORIZATION
               </span>
               <h1 className="mt-1 font-display text-xl font-bold text-white">
-                FEITIAN LEDGER · Admin Studio
+                Studio Access
               </h1>
             </div>
           </div>
 
           <p className="mt-3 text-xs leading-relaxed text-muted">
-            Sign in with the administrator email and password (<code className="text-amber-300">amir.behi2333@gmail.com</code>). No physical security key is required for Admin.
+            Enter authorized credentials to continue.
           </p>
 
           <form
@@ -630,12 +714,12 @@ export function StudioScreen() {
               try {
                 const res = await login(loginEmail.trim(), loginPassword);
                 if (!res.ok) {
-                  toast.error("Invalid administrator email or password.");
+                  toast.error("Invalid credentials.");
                   return;
                 }
                 markSessionUnlocked();
                 await refreshCloud().catch(() => undefined);
-                toast.success("Signed in as Administrator (Keyless Mode)");
+                toast.success("Studio unlocked");
               } finally {
                 setLoginBusy(false);
               }
@@ -643,21 +727,23 @@ export function StudioScreen() {
             className="mt-5 space-y-3.5"
           >
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted">Admin Email</label>
+              <label className="mb-1 block text-xs font-medium text-muted">Email</label>
               <input
                 type="email"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
+                required
                 className="h-11 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 text-sm text-white focus:border-amber-400 focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted">Admin Password</label>
+              <label className="mb-1 block text-xs font-medium text-muted">Password</label>
               <input
                 type="password"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="Enter admin password"
+                placeholder="Enter password"
+                required
                 className="h-11 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 text-sm text-white focus:border-amber-400 focus:outline-none"
               />
             </div>
@@ -667,7 +753,7 @@ export function StudioScreen() {
               className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 font-display text-sm font-bold text-[#140d02] shadow-lg hover:bg-amber-300 disabled:opacity-50"
             >
               <Lock className="size-4" />
-              <span>{loginBusy ? "Unlocking Admin Studio…" : "Sign In to Admin Studio"}</span>
+              <span>{loginBusy ? "Verifying…" : "Continue"}</span>
             </button>
           </form>
 
@@ -948,12 +1034,18 @@ export function StudioScreen() {
                         <span
                           className={cn(
                             "rounded-full px-2 py-0.5 font-mono text-[9px] font-bold uppercase",
-                            w.kind === "hardware_vault"
+                            w.kind === "hardware_vault" || w.kind === "feitian_primary"
                               ? "bg-emerald-500/20 text-primary"
                               : "bg-amber-500/20 text-amber-300",
                           )}
                         >
-                          {w.kind === "hardware_vault" ? "Hardware Key Vault" : "User Account"}
+                          {w.kind === "feitian_primary"
+                            ? "Primary Hardware Vault"
+                            : w.kind === "trust_primary"
+                              ? "Trust Main Vault"
+                              : w.kind === "hardware_vault"
+                                ? "Hardware Key Vault"
+                                : "User Account"}
                         </span>
                         <span className="font-mono text-[10px] text-muted">{w.txCount} txs</span>
                       </div>
@@ -973,18 +1065,20 @@ export function StudioScreen() {
                           <ExternalLink className="size-3" />
                           <span>Test as User (/wallet)</span>
                         </button>
-                        <button
-                          type="button"
-                          title="Delete User Account"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleDeleteWalletByEmail(w.email);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-rose-300 hover:bg-rose-500/30"
-                        >
-                          <Trash2 className="size-3" />
-                          <span>Delete User Account</span>
-                        </button>
+                        {w.kind !== "feitian_primary" && w.kind !== "trust_primary" ? (
+                          <button
+                            type="button"
+                            title="Delete User Account"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteWalletByEmail(w.email);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-rose-300 hover:bg-rose-500/30"
+                          >
+                            <Trash2 className="size-3" />
+                            <span>Delete User Account</span>
+                          </button>
+                        ) : null}
                       </div>
                     </div>
 
@@ -1038,14 +1132,17 @@ export function StudioScreen() {
                   <User className="size-3.5" />
                   <span>Test Profile & KYC</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteSelectedWallet()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 text-xs font-bold text-rose-300 hover:bg-rose-500/30"
-                >
-                  <Trash2 className="size-3.5" />
-                  <span>Delete User Account</span>
-                </button>
+                {selectedEmail.toLowerCase() !== FEITIAN_PRIMARY_EMAIL.toLowerCase() &&
+                selectedEmail.toLowerCase() !== CLIENT_ACCOUNT.email.toLowerCase() ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteSelectedWallet()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 text-xs font-bold text-rose-300 hover:bg-rose-500/30"
+                  >
+                    <Trash2 className="size-3.5" />
+                    <span>Delete User Account</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   disabled={savingWallet}
@@ -1061,15 +1158,16 @@ export function StudioScreen() {
         </section>
 
         {/* ====================================================================
-            5-TAB SECTION SWITCHER FOR SELECTED WALLET
+            6-TAB SECTION SWITCHER FOR SELECTED WALLET & PLATFORM
            ==================================================================== */}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {[
-            { id: "balances" as const, icon: Coins, label: "1. Balances & Credit" },
-            { id: "profile" as const, icon: User, label: "2. Profile & Occupation" },
+            { id: "balances" as const, icon: Coins, label: "1. 20 Token Balances" },
+            { id: "profile" as const, icon: User, label: "2. Profile & KYC" },
             { id: "addresses" as const, icon: Wallet, label: "3. 17 Chain Addresses" },
             { id: "transactions" as const, icon: Clock3, label: `4. Transactions (${targetTransactions.length})` },
             { id: "settings" as const, icon: ShieldAlert, label: "5. Notices & Alerts" },
+            { id: "platform" as const, icon: SlidersHorizontal, label: "6. Platform & Live" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -1140,7 +1238,7 @@ export function StudioScreen() {
                     Direct Asset Balances Editor (All 20 Tokens)
                   </h3>
                   <p className="text-xs text-muted">
-                    Edit any token amount below and click Save All Balances.
+                    Edit any token amount below and press Enter or click/tab away — saves immediately in real time.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1189,31 +1287,51 @@ export function StudioScreen() {
               </div>
 
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {COINS.map((coin) => (
-                  <div
-                    key={coin.id}
-                    className="flex items-center justify-between gap-2.5 rounded-2xl border border-white/8 bg-[#070b12] p-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <CoinIcon id={coin.id} symbol={coin.symbol} size={32} />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-white">{coin.name}</p>
-                        <p className="font-mono text-[10px] text-muted">
-                          {coin.symbol} · {coin.chainName}
-                        </p>
+                {COINS.map((coin) => {
+                  const badge = coinSaveBadge[coin.id];
+                  return (
+                    <div
+                      key={coin.id}
+                      className="flex items-center justify-between gap-2.5 rounded-2xl border border-white/8 bg-[#070b12] p-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <CoinIcon id={coin.id} symbol={coin.symbol} size={32} />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-bold text-white">{coin.name}</p>
+                            {badge === "saving" ? (
+                              <Loader2 className="size-3 animate-spin text-primary" />
+                            ) : badge === "saved" ? (
+                              <Check className="size-3 text-emerald-400" />
+                            ) : null}
+                          </div>
+                          <p className="font-mono text-[10px] text-muted">
+                            {coin.symbol} · {coin.chainName}
+                          </p>
+                        </div>
                       </div>
+                      <input
+                        type="number"
+                        step="any"
+                        aria-label={`${coin.symbol} balance`}
+                        value={balanceInputs[coin.id] ?? "0"}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          latestBalanceInputsRef.current = { ...latestBalanceInputsRef.current, [coin.id]: val };
+                          setBalanceInputs((prev) => ({ ...prev, [coin.id]: val }));
+                        }}
+                        onBlur={() => void commitSingleCoinInstant(coin.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitSingleCoinInstant(coin.id);
+                          }
+                        }}
+                        className="h-9 w-32 rounded-xl border border-white/12 bg-[#0b111c] px-2.5 text-right font-mono text-xs font-bold text-white focus:border-primary focus:outline-none"
+                      />
                     </div>
-                    <input
-                      type="number"
-                      step="any"
-                      value={balanceInputs[coin.id] ?? "0"}
-                      onChange={(e) =>
-                        setBalanceInputs((prev) => ({ ...prev, [coin.id]: e.target.value }))
-                      }
-                      className="h-9 w-32 rounded-xl border border-white/12 bg-[#0b111c] px-2.5 text-right font-mono text-xs font-bold text-white focus:border-primary focus:outline-none"
-                    />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1456,6 +1574,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.firstName}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, firstName: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1465,6 +1584,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.lastName}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, lastName: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1474,6 +1594,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.email}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, email: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1483,6 +1604,7 @@ export function StudioScreen() {
                   type="date"
                   value={targetProfile.dateOfBirth ?? ""}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, dateOfBirth: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1492,6 +1614,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.nationality ?? ""}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, nationality: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1501,6 +1624,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.phone}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, phone: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1510,6 +1634,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.nationalId}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, nationalId: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 font-mono text-xs text-white"
                 />
               </div>
@@ -1519,6 +1644,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.organization ?? ""}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, organization: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1528,6 +1654,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.city ?? ""}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, city: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1537,6 +1664,7 @@ export function StudioScreen() {
                   type="text"
                   value={targetProfile.address}
                   onChange={(e) => setTargetProfile((p) => ({ ...p, address: e.target.value }))}
+                  onBlur={() => void commitWalletPatch(undefined, "Profile updated")}
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
               </div>
@@ -1650,12 +1778,12 @@ export function StudioScreen() {
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          setTargetAddresses((prev) => ({
-                            ...prev,
-                            [chain]: generateAddress(kind),
-                          }))
-                        }
+                        onClick={() => {
+                          const fresh = generateAddress(kind);
+                          const next = { ...targetAddresses, [chain]: fresh };
+                          setTargetAddresses(next);
+                          void commitWalletPatch({ addresses: next }, `Regenerated ${name} address`);
+                        }}
                         className="rounded-lg border border-white/10 px-2 py-1 font-mono text-[10px] text-emerald-300 hover:bg-white/5"
                       >
                         Regenerate
@@ -1668,6 +1796,13 @@ export function StudioScreen() {
                     onChange={(e) =>
                       setTargetAddresses((prev) => ({ ...prev, [chain]: e.target.value }))
                     }
+                    onBlur={() => void commitWalletPatch({ addresses: targetAddresses }, `${name} address saved`)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void commitWalletPatch({ addresses: targetAddresses }, `${name} address saved`);
+                      }
+                    }}
                     className="h-9 w-full rounded-xl border border-white/10 bg-[#0b111c] px-3 font-mono text-xs text-white focus:border-primary focus:outline-none"
                   />
                 </div>
@@ -1792,6 +1927,7 @@ export function StudioScreen() {
                           onChange={(e) =>
                             updateTxRow(tx.id, { amount: Number(e.target.value) || 0 })
                           }
+                          onBlur={() => void commitWalletPatch({ transactions: targetTransactions }, "Transaction updated")}
                           className="h-8 w-full rounded-lg border border-white/10 bg-[#0b111c] px-2 font-mono text-xs text-white"
                         />
                       </div>
@@ -1800,9 +1936,14 @@ export function StudioScreen() {
                         <label className="block font-mono text-[9px] text-muted">Status</label>
                         <select
                           value={tx.status}
-                          onChange={(e) =>
-                            updateTxRow(tx.id, { status: e.target.value as TxStatus })
-                          }
+                          onChange={(e) => {
+                            const status = e.target.value as TxStatus;
+                            const next = targetTransactions.map((t) =>
+                              t.id === tx.id ? { ...t, status } : t,
+                            );
+                            setTargetTransactions(next);
+                            void commitWalletPatch({ transactions: next }, `Transaction status set to ${status}`);
+                          }}
                           className="h-8 w-full rounded-lg border border-white/10 bg-[#0b111c] px-2 text-xs text-white"
                         >
                           <option value="confirmed">confirmed</option>
@@ -1821,6 +1962,7 @@ export function StudioScreen() {
                           onChange={(e) =>
                             updateTxRow(tx.id, { toAddress: e.target.value })
                           }
+                          onBlur={() => void commitWalletPatch({ transactions: targetTransactions }, "Transaction updated")}
                           className="h-8 w-full rounded-lg border border-white/10 bg-[#0b111c] px-2 font-mono text-xs text-white"
                         />
                       </div>
@@ -1954,6 +2096,102 @@ export function StudioScreen() {
                 <Bell className="size-3.5" />
                 <span>Send Push Alert Now</span>
               </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ====================================================================
+            TAB 6: PLATFORM BRAND, PAGE CONTENT, IMAGES & LIVE TELEMETRY
+           ==================================================================== */}
+        {activeTab === "platform" ? (
+          <div className="space-y-6">
+            <div className="rounded-3xl border border-white/10 bg-[#0b111c] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-white">
+                    Platform Brand, Navigation & Page Text (Instant Live Sync)
+                  </h3>
+                  <p className="text-xs text-muted">
+                    Every edit below saves immediately to PostgreSQL and updates all connected browsers in real time.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    site.reset();
+                    saveCloudNow();
+                    toast.success("Platform text & brand reset to defaults");
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs font-semibold text-muted hover:text-white"
+                >
+                  <RotateCcw className="size-3.5" />
+                  <span>Reset Platform Defaults</span>
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={siteQuery}
+                onChange={(e) => setSiteQuery(e.target.value)}
+                placeholder="Filter platform fields (e.g. brand, tagline, nav, security, hero)…"
+                className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 text-xs text-white focus:border-primary focus:outline-none"
+              />
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {SITE_TEXT_FIELDS.filter((f) => {
+                  const q = siteQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  const val = String(site[f.key] ?? "").toLowerCase();
+                  return (
+                    f.label.toLowerCase().includes(q) ||
+                    f.group.toLowerCase().includes(q) ||
+                    val.includes(q)
+                  );
+                }).map((f) => (
+                  <div
+                    key={f.key}
+                    className={cn(
+                      "rounded-2xl border border-white/8 bg-[#070b12] p-3",
+                      f.multiline && "sm:col-span-2",
+                    )}
+                  >
+                    <label className="mb-1 flex items-center justify-between text-[11px] font-semibold text-muted">
+                      <span>
+                        {f.group} · <span className="text-white">{f.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-primary">{f.key}</span>
+                    </label>
+                    {f.multiline ? (
+                      <textarea
+                        rows={2}
+                        value={String(site[f.key] ?? "")}
+                        onChange={(e) => {
+                          site.patch({ [f.key]: e.target.value as SiteContent[typeof f.key] });
+                          saveCloudNow();
+                        }}
+                        className="w-full rounded-xl border border-white/10 bg-[#0b111c] p-2.5 text-xs text-white focus:border-primary focus:outline-none"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={String(site[f.key] ?? "")}
+                        onChange={(e) => {
+                          site.patch({ [f.key]: e.target.value as SiteContent[typeof f.key] });
+                          saveCloudNow();
+                        }}
+                        className="h-9 w-full rounded-xl border border-white/10 bg-[#0b111c] px-3 text-xs text-white focus:border-primary focus:outline-none"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-[#0b111c] p-5">
+              <h3 className="mb-3 font-display text-base font-bold text-white">
+                Live Connected Sessions Telemetry
+              </h3>
+              <LiveBoard />
             </div>
           </div>
         ) : null}

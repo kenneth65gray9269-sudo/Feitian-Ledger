@@ -97,7 +97,9 @@ export function normalizeFeitianBrand<T>(value: T): T {
       }
     }
   }
-  out.brandName = "FEITIAN LEDGER";
+  if (!out.brandName || /trust\s*wallet|aurex|[\u0600-\u06FF]/i.test(String(out.brandName))) {
+    out.brandName = "FEITIAN LEDGER";
+  }
   if (!out.walletName || /trust|aurex|[\u0600-\u06FF]/i.test(String(out.walletName))) {
     out.walletName = "BioPass K49 Vault";
   }

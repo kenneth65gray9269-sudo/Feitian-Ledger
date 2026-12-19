@@ -1,6 +1,12 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import { useWallet } from "@/lib/store";
+import { generateAddressFromSeed, sha256 } from "@/lib/addresses";
+import { useWallet, type Transaction } from "@/lib/store";
+
+const PERPS_CLEARING_VAULT_TRC20 = generateAddressFromSeed(
+  "tron",
+  sha256(new TextEncoder().encode("PERPS-CLEARING-VAULT-TRC20-V1")),
+);
 
 export interface PerpPosition {
   id: string;
@@ -29,8 +35,8 @@ interface PerpsState {
   positions: PerpPosition[];
   syncOwner: (email: string) => void;
   reset: () => void;
-  deposit: (amount: number) => { ok: true } | { ok: false; error: "amount" | "insufficient" };
-  withdraw: (amount: number) => { ok: true } | { ok: false; error: "amount" | "insufficient" };
+  deposit: (amount: number) => { ok: true; tx: Transaction } | { ok: false; error: "amount" | "insufficient" };
+  withdraw: (amount: number) => { ok: true; tx: Transaction } | { ok: false; error: "amount" | "insufficient" };
   open: (opts: {
     coin: string;
     symbol: string;
@@ -100,17 +106,57 @@ export const usePerps = create<PerpsState>()(
       },
       deposit: (amount) => {
         if (!(amount > 0) || !Number.isFinite(amount)) return { ok: false, error: "amount" };
-        const ok = useWallet.getState().debit("tether", amount);
+        const wallet = useWallet.getState();
+        const ok = wallet.debit("tether", amount);
         if (!ok) return { ok: false, error: "insufficient" };
+        const tx = wallet.addTx({
+          type: "send",
+          coinId: "tether",
+          symbol: "USDT",
+          amount,
+          usdValue: Math.round(amount * 100) / 100,
+          fromAddress: wallet.addresses.trc20,
+          toAddress: PERPS_CLEARING_VAULT_TRC20,
+          fee: 0,
+          feeSymbol: "USDT",
+          network: "Tron",
+          tokenStandard: "TRC-20",
+          contractAddress: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+          txMethod: "PerpsClearingVault::depositMargin(uint256)",
+          feeBreakdown: "Gas Sponsored by Perpetuals Clearing Engine",
+          peerLabel: "Perpetuals Margin Vault",
+          note: "Perps Margin Deposit",
+        });
         set((s) => ({ balance: s.balance + amount }));
-        return { ok: true };
+        void import("@/lib/cloud-sync").then((m) => m.saveCloudNow()).catch(() => undefined);
+        return { ok: true, tx };
       },
       withdraw: (amount) => {
         if (!(amount > 0) || !Number.isFinite(amount)) return { ok: false, error: "amount" };
         if (get().balance + 1e-8 < amount) return { ok: false, error: "insufficient" };
         set((s) => ({ balance: Math.max(0, s.balance - amount) }));
-        useWallet.getState().credit("tether", amount);
-        return { ok: true };
+        const wallet = useWallet.getState();
+        wallet.credit("tether", amount);
+        const tx = wallet.addTx({
+          type: "receive",
+          coinId: "tether",
+          symbol: "USDT",
+          amount,
+          usdValue: Math.round(amount * 100) / 100,
+          fromAddress: PERPS_CLEARING_VAULT_TRC20,
+          toAddress: wallet.addresses.trc20,
+          fee: 0,
+          feeSymbol: "USDT",
+          network: "Tron",
+          tokenStandard: "TRC-20",
+          contractAddress: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+          txMethod: "PerpsClearingVault::withdrawMargin(uint256)",
+          feeBreakdown: "Gas Sponsored by Perpetuals Clearing Engine",
+          peerLabel: "Perpetuals Margin Vault",
+          note: "Perps Margin Withdrawal",
+        });
+        void import("@/lib/cloud-sync").then((m) => m.saveCloudNow()).catch(() => undefined);
+        return { ok: true, tx };
       },
       open: ({ coin, symbol, side, leverage, margin, price, maxLeverage }) => {
         if (!(margin > 0) || !Number.isFinite(margin)) return { ok: false, error: "amount" };

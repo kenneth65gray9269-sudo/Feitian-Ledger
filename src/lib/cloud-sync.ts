@@ -9,7 +9,7 @@ import { useLoginWindow } from "@/lib/login-window";
 import { ensureWalletAddresses, useWallet, type Holding, type Profile, type Transaction } from "@/lib/store";
 import { loadAppState, loadAppStateMeta, saveAppState, type CloudLogin, type CloudSnapshot, type CloudWallet } from "@/lib/cloud-state";
 import { formatAmount, shortAddress } from "@/lib/format";
-import { showLocalWalletNotification } from "@/lib/send-pipeline";
+import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 
 type CloudPhase = "boot" | "live" | "local";
 
@@ -41,19 +41,37 @@ let seededSession = "";
 const seenTxIds = new Set<string>();
 
 function seedSeenTxs(txs: Transaction[] | undefined) {
-  for (const tx of txs ?? []) seenTxIds.add(tx.id);
+  for (const tx of txs ?? []) {
+    if (tx.status !== "pending") seenTxIds.add(tx.id);
+  }
 }
 
 function notifyNewReceives(txs: Transaction[] | undefined) {
   const now = Date.now();
   for (const tx of txs ?? []) {
+    if (tx.status === "pending") continue;
     if (seenTxIds.has(tx.id)) continue;
     seenTxIds.add(tx.id);
     if (tx.type !== "receive" || tx.status !== "confirmed") continue;
+    if (tx.note === "Perps Margin Withdrawal") continue;
     if (now - tx.timestamp > 5 * 60 * 1000) continue;
     const title = `Received ${formatAmount(tx.amount)} ${tx.symbol}`;
-    const desc = tx.fromAddress ? `From ${shortAddress(tx.fromAddress, 8, 6)}` : "Incoming transfer";
+    const desc = tx.peerLabel
+      ? `From ${tx.peerLabel}`
+      : tx.fromAddress
+        ? `From ${shortAddress(tx.fromAddress, 8, 6)}`
+        : "Incoming transfer";
     toast.success(title, { description: desc });
+    useBroadcastBanner.getState().trigger(
+      {
+        coinId: tx.coinId,
+        symbol: tx.symbol,
+        amount: tx.amount,
+        hash: tx.hash || tx.id,
+        direction: "received",
+      },
+      7000,
+    );
     showLocalWalletNotification({
       title,
       body: desc,
@@ -403,7 +421,7 @@ function applyRemote(site: Partial<SiteContent> | null, wallet: CloudWallet | nu
       useSite.setState(normalizeFeitianBrand({ ...SITE_DEFAULTS, ...site }));
     }
     // Never overwrite an isolated user wallet from shared app_state
-    if (wallet && false) {
+    if (wallet && !isPrivateClient()) {
       const remoteEpoch =
         typeof (wallet as { balanceEpoch?: unknown }).balanceEpoch === "number"
           ? (wallet as { balanceEpoch: number }).balanceEpoch
@@ -445,7 +463,7 @@ function applyRemote(site: Partial<SiteContent> | null, wallet: CloudWallet | nu
         holdings: next.holdings ?? curState.holdings,
         transactions: next.transactions ?? curState.transactions,
         addresses: next.addresses ?? curState.addresses,
-        scenario: next.scenario !== undefined ? next.scenario : curState.scenario,
+        scenario: (next.scenario !== undefined ? next.scenario : curState.scenario) ?? null,
         balanceEpoch: BALANCE_EPOCH,
       };
       const candidateKey = JSON.stringify(candidateSnapshot);
@@ -490,7 +508,7 @@ function startListeners() {
   document.addEventListener("visibilitychange", onVis);
   pollId = window.setInterval(() => {
     void pullFromCloud();
-  }, 10000);
+  }, 1500);
 }
 
 export function stopListeners() {
@@ -508,7 +526,17 @@ async function pullFromCloud(force = false) {
     const sessionChanged = sessionKey() !== lastSession;
     lastSession = sessionKey();
     if (isPrivateClient()) {
-      await pullPrivateWallet(seq);
+      const [meta] = await Promise.all([
+        withTimeout(api.loadAppStateMeta(), 8000).catch(() => ({ empty: true, updatedAt: lastUpdatedAt })),
+        pullPrivateWallet(seq),
+      ]);
+      if (seq !== syncSeq) return;
+      if (!meta.empty && !(meta.updatedAt && meta.updatedAt === lastUpdatedAt)) {
+        const remote: CloudSnapshot = await withTimeout(api.loadAppState(), 8000);
+        if (seq !== syncSeq) return;
+        lastUpdatedAt = remote.updatedAt ?? meta.updatedAt;
+        if (remote.site) applyRemote(remote.site, null, remote.login);
+      }
       useCloud.setState({ phase: "live" });
       return;
     }
@@ -542,7 +570,12 @@ export async function syncFromCloud(): Promise<() => void> {
   inflight = (async () => {
     try {
       const api = await cloudApi();
+      const remote = await withTimeout(api.loadAppState(), 12000);
       if (isPrivateClient()) {
+        if (!remote.empty && remote.site) {
+          lastUpdatedAt = remote.updatedAt;
+          applyRemote(remote.site, null, remote.login);
+        }
         await pullPrivateWallet();
         ready = true;
         quietUntil = Date.now() + 800;
@@ -550,7 +583,6 @@ export async function syncFromCloud(): Promise<() => void> {
         startListeners();
         return;
       }
-      const remote = await withTimeout(api.loadAppState(), 12000);
       if (remote.empty) {
         rememberLocal();
         const site = siteSnapshot();

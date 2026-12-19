@@ -20,7 +20,7 @@
  * `process.env`, which is why the merge has to happen before Vite starts.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,14 +86,44 @@ export function isMainModule(moduleUrl) {
   }
 }
 
+function resolveSpawnTarget(root, command, args) {
+  if (process.platform === "win32" && !command.includes("/") && !command.includes("\\")) {
+    try {
+      const pkgPath = join(root, "node_modules", command, "package.json");
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+      const binRel =
+        typeof pkg.bin === "string"
+          ? pkg.bin
+          : pkg.bin && typeof pkg.bin === "object"
+            ? pkg.bin[command]
+            : null;
+      if (typeof binRel === "string") {
+        const binAbs = join(root, "node_modules", command, binRel);
+        if (existsSync(binAbs)) {
+          return { cmd: process.execPath, cmdArgs: [binAbs, ...args], opts: {} };
+        }
+      }
+    } catch {
+      // Fall through to .bin/<command>.cmd or direct command resolution.
+    }
+    const cmdShim = join(root, "node_modules", ".bin", `${command}.cmd`);
+    if (existsSync(cmdShim)) {
+      return { cmd: cmdShim, cmdArgs: args, opts: { shell: true } };
+    }
+  }
+  return { cmd: command, cmdArgs: args, opts: {} };
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   if (!command) {
     console.error("usage: node scripts/with-app-env.mjs <command> [args…]");
     process.exit(2);
   }
-  const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
+  const root = projectRoot();
+  const env = mergeAppEnv(readAppEnv(root), process.env);
+  const { cmd, cmdArgs, opts } = resolveSpawnTarget(root, command, args);
+  const child = spawn(cmd, cmdArgs, { stdio: "inherit", env, ...opts });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));

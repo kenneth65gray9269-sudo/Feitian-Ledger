@@ -7,9 +7,11 @@ export type { Web3QrSessionInfo };
 export const createWeb3QrSession = createServerFn({ method: "POST" })
   .validator((raw: unknown) => {
     const r = (raw ?? {}) as Record<string, unknown>;
+    const source: "phone" | "computer" | undefined =
+      r.source === "phone" || r.source === "computer" ? r.source : undefined;
     return {
       walletEmail: typeof r.walletEmail === "string" ? r.walletEmail : undefined,
-      source: r.source === "phone" || r.source === "computer" ? r.source : undefined,
+      source,
       autoConnect: Boolean(r.autoConnect),
       deviceLabel: typeof r.deviceLabel === "string" ? r.deviceLabel : undefined,
     };
@@ -34,10 +36,12 @@ export const getWeb3QrSession = createServerFn({ method: "POST" })
 export const connectWeb3QrSession = createServerFn({ method: "POST" })
   .validator((raw: unknown) => {
     const r = (raw ?? {}) as Record<string, unknown>;
+    const source: "phone" | "computer" | undefined =
+      r.source === "phone" || r.source === "computer" ? r.source : undefined;
     return {
       sessionIdOrCode: typeof r.sessionIdOrCode === "string" ? r.sessionIdOrCode : "",
       walletEmail: typeof r.walletEmail === "string" ? r.walletEmail : undefined,
-      source: r.source === "phone" || r.source === "computer" ? r.source : undefined,
+      source,
       deviceLabel: typeof r.deviceLabel === "string" ? r.deviceLabel : undefined,
     };
   })

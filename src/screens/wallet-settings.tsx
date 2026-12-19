@@ -1,12 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Fingerprint, Plus, ShieldCheck, Usb, Wallet } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  KeyRound,
+  Plus,
+  ShieldCheck,
+  Usb,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
 import { K49DeviceIllustration } from "@/components/k49-device";
 import { PwaInstall } from "@/components/pwa-install";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { WalletShell } from "@/components/wallet-shell";
-import { WALLET_CODES } from "@/lib/addresses";
+import { WALLET_CODES, deriveWalletKeyMaterial } from "@/lib/addresses";
 import {
   createNewWalletInAccount,
   formatWebAuthnError,
@@ -112,19 +124,23 @@ function AlertToggle() {
   }
 
   return (
-    <section className="rounded-2xl border border-border bg-card p-5">
-      <h2 className="font-display text-base font-bold">Real-Time Push Alerts</h2>
+    <section className="rounded-2xl border border-white/10 bg-[#0a101a] p-5">
+      <p className="font-mono text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+        VAPID TELEMETRY DISPATCH
+      </p>
+      <h2 className="mt-1 font-display text-base font-bold text-white">Real-Time Deposit & Withdrawal Alerts</h2>
       <p className="mt-1.5 text-xs leading-relaxed text-muted">
-        Instant browser push notifications whenever you send, swap, or receive transfers on FEITIAN LEDGER.
+        Instant cryptographic Web Push notifications whenever funds are deposited into or signed out of any vault slot
+        under your FEITIAN BioPass K49 key.
       </p>
       <Button
         type="button"
         variant={on ? "outline" : "solid"}
-        className="mt-4 w-full"
+        className="mt-4 w-full rounded-xl"
         disabled={!supported || busy}
         onClick={() => void (on ? disable() : enable())}
       >
-        {on ? "Disable Push Alerts" : "Enable Push Alerts"}
+        {on ? "Disable Push Alerts" : "Enable Hardware Push Alerts"}
       </Button>
     </section>
   );
@@ -141,8 +157,19 @@ export function WalletSettingsScreen() {
   const [newVaultLabel, setNewVaultLabel] = useState("");
   const [creatingVault, setCreatingVault] = useState(false);
   const [switchingWalletEmail, setSwitchingWalletEmail] = useState("");
+  const [keysModalOpen, setKeysModalOpen] = useState(false);
+  const [revealedChain, setRevealedChain] = useState("");
   const [accountWallets, setAccountWallets] = useState<AccountWalletSummary[]>(() =>
     getSavedAccountWallets(),
+  );
+
+  const keyMaterial = useMemo(
+    () =>
+      deriveWalletKeyMaterial(
+        `${activeKey?.credentialId ?? ""}:${accountEmail || "FEITIAN-BIOPASS-K49-PRIMARY-V2"}`,
+        addresses,
+      ),
+    [activeKey?.credentialId, accountEmail, addresses],
   );
 
   useEffect(() => {
@@ -165,17 +192,26 @@ export function WalletSettingsScreen() {
     }
   }
 
+  async function openEnclavePrivateKeys() {
+    const ok = await requestDeviceAuth("unlock", {
+      actionTitle: "Authorize Enclave Private Key & Hash ID Inspection",
+    });
+    if (!ok) return;
+    setRevealedChain("");
+    setKeysModalOpen(true);
+  }
+
   async function handleCreateAnotherWallet() {
     if (creatingVault) return;
     setCreatingVault(true);
     try {
       const nextIdx = Math.max(1, accountWallets.length) + 1;
-      const label = newVaultLabel.trim() || `Wallet #${nextIdx}`;
+      const label = newVaultLabel.trim() || `Vault Slot #${nextIdx}`;
       const created = await createNewWalletInAccount(label);
       const updated = await refreshAccountWalletsList(created.walletEmail);
       setAccountWallets(updated);
       setNewVaultLabel("");
-      toast.success(`Created & switched to ${created.walletLabel} in your account`);
+      toast.success(`Provisioned & activated ${created.walletLabel}`);
     } catch (err) {
       toast.error(formatWebAuthnError(err));
     } finally {
@@ -190,7 +226,7 @@ export function WalletSettingsScreen() {
       const label = await switchWalletInAccount(targetWalletEmail);
       const updated = await refreshAccountWalletsList(targetWalletEmail);
       setAccountWallets(updated);
-      toast.success(`Switched to ${label}`);
+      toast.success(`Activated ${label}`);
     } catch (err) {
       toast.error(formatWebAuthnError(err));
     } finally {
@@ -199,181 +235,305 @@ export function WalletSettingsScreen() {
   }
 
   return (
-    <WalletShell title="Device & Security Module">
-      <div className="space-y-4 px-4 py-4">
-        <section className="rounded-3xl border border-emerald-500/25 bg-[#0b111c] p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-mono text-[10px] font-semibold tracking-wider text-primary uppercase">
-                Connected Security Key
+    <WalletShell title="K49 ENCLAVE & CRYPTOGRAPHIC KEYS">
+      <Dialog
+        open={keysModalOpen}
+        onOpenChange={(next) => {
+          setKeysModalOpen(next);
+          if (!next) setRevealedChain("");
+        }}
+      >
+        <DialogContent className="max-h-[88dvh] w-[min(100%-1.5rem,42rem)] overflow-y-auto rounded-2xl border border-emerald-500/30 bg-[#090f18] text-white">
+          <DialogTitle className="flex items-center gap-2 font-display text-base font-bold">
+            <KeyRound className="size-4 text-emerald-400" />
+            <span>BioPass K49 Enclave Key Attestation & Private Keys</span>
+          </DialogTitle>
+          <DialogDescription className="text-xs text-amber-300">
+            Confidential Hardware Key Material. Never expose private keys outside air-gapped recovery workflows.
+          </DialogDescription>
+
+          <div data-private className="mt-3 space-y-3">
+            <div className="rounded-xl border border-emerald-500/25 bg-[#05080d] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] text-emerald-400 uppercase">
+                  Master Enclave Attestation Hash ID
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(keyMaterial.masterKeyHashId).then(() => {
+                      setCopiedCode("master-hash");
+                      toast.success("Master Attestation Hash ID copied");
+                      setTimeout(() => setCopiedCode(""), 1400);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:underline"
+                >
+                  {copiedCode === "master-hash" ? <Check className="size-3" /> : <Copy className="size-3" />}
+                  Copy
+                </button>
+              </div>
+              <p className="mt-1 font-mono text-[11px] break-all text-white">{keyMaterial.masterKeyHashId}</p>
+              <p className="mt-1 font-mono text-[10px] text-slate-400">
+                BIP-32 Master Fingerprint: [{keyMaterial.masterFingerprint}] · Vault: {accountEmail || "Primary Enclave"}
               </p>
-              <h1 className="mt-0.5 font-display text-lg font-bold">FEITIAN BioPass K49</h1>
             </div>
-            <ShieldCheck className="size-6 text-primary" />
+
+            {keyMaterial.chains.map((item) => {
+              const shown = revealedChain === item.chain;
+              return (
+                <div key={item.chain} className="rounded-xl border border-white/10 bg-[#05080d] p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display font-bold text-white">{item.label}</span>
+                      <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                        {item.derivationPath}
+                      </span>
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {item.curve}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-emerald-400">Key ID: {item.keyHashId}</span>
+                  </div>
+
+                  <p className="mt-1.5 font-mono text-[11px] break-all text-slate-400">Public: {item.address}</p>
+
+                  <div className="mt-2 rounded-lg border border-white/8 bg-[#0b111c] p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] text-slate-400">{item.privateKeyFormat}</span>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setRevealedChain(shown ? "" : item.chain)}
+                          className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-300 hover:text-white"
+                        >
+                          {shown ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                          {shown ? "Mask" : "Unmask"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(item.privateKey).then(() => {
+                              setCopiedCode(`priv-${item.chain}`);
+                              toast.success(`${item.label} private key copied`);
+                              setTimeout(() => setCopiedCode(""), 1400);
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-emerald-400"
+                        >
+                          {copiedCode === `priv-${item.chain}` ? <Check className="size-3" /> : <Copy className="size-3" />}
+                          Copy Key
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] break-all text-white">
+                      {shown ? item.privateKey : "•".repeat(48)}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
+        </DialogContent>
+      </Dialog>
 
-          <div className="my-4 flex justify-center rounded-2xl border border-white/8 bg-[#070b11] p-4">
-            <K49DeviceIllustration status={testingKey ? "waiting" : "ready"} compact />
-          </div>
-
-          <dl className="space-y-2.5 rounded-2xl border border-white/8 bg-[#070b11] p-4 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-muted">Hardware Key</dt>
-              <dd className="font-semibold text-foreground">{activeKey?.keyLabel || "FEITIAN BioPass K49"}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-muted">Connection</dt>
-              <dd className="font-mono text-primary">USB-C / NFC FIDO2</dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-muted">Key ID</dt>
-              <dd className="font-mono text-muted">
-                {activeKey?.credentialId ? `${activeKey.credentialId.slice(0, 14)}…` : "Active"}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-muted">Signed Operations</dt>
-              <dd className="font-mono text-foreground">{activeKey?.signCount ?? 0}</dd>
-            </div>
-          </dl>
-
-          <div className="mt-4 flex flex-col gap-2">
-            <Button
-              type="button"
-              variant="solid"
-              className="h-12 w-full gap-2 rounded-2xl"
-              disabled={testingKey}
-              onClick={() => void testBioPassSensor()}
-            >
-              <Fingerprint className="size-4" />
-              {testingKey ? "Touch BioPass K49 Sensor…" : "Verify Security Key Touch"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11 w-full gap-2 rounded-2xl border-rose-500/35 text-rose-300 hover:bg-rose-500/10"
-              onClick={() => {
-                logout();
-                void navigate({ to: "/login" });
-              }}
-            >
-              <Usb className="size-4" />
-              Disconnect Security Key
-            </Button>
-          </div>
-        </section>
-
-        <section className="rounded-3xl border border-emerald-500/25 bg-[#0b111c] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Wallet className="size-5 text-primary" />
+      <div className="grid gap-5 px-4 py-6 lg:grid-cols-12 lg:px-7">
+        {/* LEFT COLUMN: HARDWARE SECURITY MODULE & ENCLAVE KEY EXPORT */}
+        <div className="space-y-5 lg:col-span-5">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#0a101a] p-5">
+            <div className="flex items-center justify-between">
               <div>
-                <h2 className="font-display text-sm font-bold text-white">
-                  Wallets in Your Account (Protected by 1 Security Key)
-                </h2>
+                <p className="font-mono text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                  FIDO2 / CTAP2.1 SECURE ELEMENT
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-bold text-white">FEITIAN BioPass K49</h2>
+              </div>
+              <ShieldCheck className="size-6 text-emerald-400" />
+            </div>
+
+            <div className="my-4 flex justify-center rounded-xl border border-white/8 bg-[#06090f] p-4">
+              <K49DeviceIllustration status={testingKey ? "waiting" : "ready"} compact />
+            </div>
+
+            <dl className="space-y-2.5 rounded-xl border border-white/8 bg-[#06090f] p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted">Hardware Module</dt>
+                <dd className="font-semibold text-white">{activeKey?.keyLabel || "FEITIAN BioPass K49"}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted">Transport Bus</dt>
+                <dd className="font-mono text-emerald-400">USB-C / ISO-14443 NFC</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted">Master Fingerprint</dt>
+                <dd className="font-mono text-white">[{keyMaterial.masterFingerprint}]</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted">Credential ID</dt>
+                <dd className="font-mono text-muted">
+                  {activeKey?.credentialId ? `${activeKey.credentialId.slice(0, 16)}…` : "Enclave Active"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted">Hardware Sign Counter</dt>
+                <dd className="font-mono text-white">#{activeKey?.signCount ?? 0}</dd>
+              </div>
+            </dl>
+
+            <div className="mt-4 flex flex-col gap-2">
+              <Button
+                type="button"
+                variant="solid"
+                className="h-11 w-full gap-2 rounded-xl"
+                disabled={testingKey}
+                onClick={() => void testBioPassSensor()}
+              >
+                <Fingerprint className="size-4" />
+                {testingKey ? "Touch BioPass K49 Sensor…" : "Run Biometric Sensor Diagnostic"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 w-full gap-2 rounded-xl border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/10"
+                onClick={() => void openEnclavePrivateKeys()}
+              >
+                <KeyRound className="size-4" />
+                Inspect Private Keys & Key Hash IDs
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                className="h-10 w-full gap-2 rounded-xl border-rose-500/35 text-rose-300 hover:bg-rose-500/10"
+                onClick={() => {
+                  logout();
+                  void navigate({ to: "/login" });
+                }}
+              >
+                <Usb className="size-4" />
+                Lock & Disconnect Hardware Key
+              </Button>
+            </div>
+          </section>
+
+          <AlertToggle />
+          <PwaInstall />
+        </div>
+
+        {/* RIGHT COLUMN: MULTI-VAULT SLOTS & 17-CHAIN PUBLIC REGISTRY */}
+        <div className="space-y-5 lg:col-span-7">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#0a101a] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Wallet className="size-5 text-emerald-400" />
+                <div>
+                  <h2 className="font-display text-sm font-bold text-white">
+                    Isolated Hardware Vault Slots (1 Physical Security Key)
+                  </h2>
+                  <p className="text-xs text-muted">
+                    Provision unlimited segregated vault accounts derived under your single BioPass K49 key.
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-emerald-300">
+                {Math.max(1, accountWallets.length)} ACTIVE SLOTS
+              </span>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={newVaultLabel}
+                onChange={(e) => setNewVaultLabel(e.target.value)}
+                placeholder={`New Vault Slot Label (e.g. Treasury Vault #${Math.max(1, accountWallets.length) + 1})`}
+                className="h-10 flex-1 rounded-xl border border-white/10 bg-[#06090f] px-3 text-xs text-white placeholder:text-muted/60 focus:border-emerald-400 focus:outline-none"
+              />
+              <Button
+                type="button"
+                variant="solid"
+                className="h-10 gap-1.5 rounded-xl px-4 text-xs font-bold"
+                disabled={creatingVault}
+                onClick={() => void handleCreateAnotherWallet()}
+              >
+                <Plus className="size-4" />
+                <span>{creatingVault ? "Provisioning…" : "Provision New Vault Slot"}</span>
+              </Button>
+            </div>
+
+            {accountWallets.length > 0 ? (
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {accountWallets.map((w, idx) => {
+                  const isCurrent =
+                    (accountEmail || activeKey?.walletEmail || "").toLowerCase() === w.walletEmail.toLowerCase();
+                  return (
+                    <div
+                      key={w.walletEmail}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-xl border p-3 text-xs",
+                        isCurrent
+                          ? "border-emerald-500/50 bg-emerald-500/12"
+                          : "border-white/8 bg-[#06090f]",
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-white">{w.walletLabel || `Vault #${idx + 1}`}</p>
+                        <p className="truncate font-mono text-[10px] text-muted">{w.walletEmail}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isCurrent || Boolean(switchingWalletEmail)}
+                        onClick={() => void handleSwitchWallet(w.walletEmail)}
+                        className={cn(
+                          "shrink-0 rounded-lg px-2.5 py-1.5 font-mono text-[10px] font-bold transition-all",
+                          isCurrent
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "border border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/25",
+                        )}
+                      >
+                        {isCurrent
+                          ? "ACTIVE ✓"
+                          : switchingWalletEmail === w.walletEmail
+                            ? "LOADING…"
+                            : "ACTIVATE"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </section>
+
+          <section className="rounded-2xl border border-white/10 bg-[#0a101a] p-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-sm font-bold text-white">17-Mainnet Hardware Address Registry</h2>
                 <p className="text-xs text-muted">
-                  Create unlimited wallets inside your current account using the same single security key.
+                  Deterministic cold-storage addresses paired with derivation paths & Key Hash IDs.
                 </p>
               </div>
+              <span className="rounded-lg bg-emerald-500/12 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-300">
+                {WALLET_CODES.length} MAINNETS
+              </span>
             </div>
-            <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-primary">
-              {Math.max(1, accountWallets.length)} WALLETS
-            </span>
-          </div>
 
-          <div className="mt-3.5 flex flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
-              value={newVaultLabel}
-              onChange={(e) => setNewVaultLabel(e.target.value)}
-              placeholder={`New Wallet Name (e.g. Wallet #${Math.max(1, accountWallets.length) + 1} / Savings)`}
-              className="h-10 flex-1 rounded-xl border border-white/10 bg-[#070b11] px-3 text-xs text-white placeholder:text-muted/60 focus:border-emerald-400 focus:outline-none"
-            />
-            <Button
-              type="button"
-              variant="solid"
-              className="h-10 gap-1.5 rounded-xl px-4 text-xs font-bold"
-              disabled={creatingVault}
-              onClick={() => void handleCreateAnotherWallet()}
-            >
-              <Plus className="size-4" />
-              <span>{creatingVault ? "Creating Wallet…" : "+ Create New Wallet in Account"}</span>
-            </Button>
-          </div>
-
-          {accountWallets.length > 0 ? (
-            <div className="mt-3.5 space-y-2">
-              {accountWallets.map((w, idx) => {
-                const isCurrent =
-                  (accountEmail || activeKey?.walletEmail || "").toLowerCase() ===
-                  w.walletEmail.toLowerCase();
-                return (
-                  <div
-                    key={w.walletEmail}
-                    className={cn(
-                      "flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-xs",
-                      isCurrent
-                        ? "border-emerald-500/50 bg-emerald-500/12"
-                        : "border-white/8 bg-[#070b11]",
-                    )}
-                  >
+            <div className="mt-3.5 grid gap-2 sm:grid-cols-2">
+              {keyMaterial.chains.map((spec) => (
+                <div key={spec.chain} className="rounded-xl border border-white/8 bg-[#06090f] p-3">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-white">
-                        {w.walletLabel || `Wallet #${idx + 1}`}
-                      </p>
-                      <p className="truncate font-mono text-[10px] text-muted">{w.walletEmail}</p>
+                      <span className="text-xs font-bold text-white">{spec.label}</span>
+                      <span className="ms-1.5 font-mono text-[9px] text-slate-400">{spec.derivationPath}</span>
                     </div>
                     <button
                       type="button"
-                      disabled={isCurrent || Boolean(switchingWalletEmail)}
-                      onClick={() => void handleSwitchWallet(w.walletEmail)}
-                      className={cn(
-                        "shrink-0 rounded-xl px-3 py-1.5 font-mono text-[10px] font-bold transition-all",
-                        isCurrent
-                          ? "bg-emerald-500/20 text-primary"
-                          : "border border-emerald-500/35 bg-emerald-500/12 text-primary hover:bg-emerald-500/25",
-                      )}
-                    >
-                      {isCurrent
-                        ? "Active Wallet ✓"
-                        : switchingWalletEmail === w.walletEmail
-                          ? "Switching…"
-                          : "Switch Wallet →"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-        </section>
-
-        <section className="rounded-3xl border border-white/8 bg-[#0b111c] p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-display text-sm font-bold">Your Hardware Wallet Addresses</h2>
-              <p className="text-xs text-muted">Tap Copy to share any network address.</p>
-            </div>
-            <span className="rounded-lg bg-emerald-500/12 px-2.5 py-1 font-mono text-[10px] font-semibold text-primary">
-              {WALLET_CODES.length} NETWORKS
-            </span>
-          </div>
-
-          <div className="mt-3 space-y-2">
-            {WALLET_CODES.map((spec) => {
-              const code = addresses[spec.chain] || "";
-              return (
-                <div key={spec.chain} className="rounded-2xl border border-white/8 bg-[#070b11] px-3.5 py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-foreground">{spec.label}</span>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/12 px-2.5 py-1 font-mono text-[11px] font-semibold text-primary"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
                       onClick={() => {
-                        if (!code) return;
-                        void navigator.clipboard.writeText(code).then(
+                        if (!spec.address) return;
+                        void navigator.clipboard.writeText(spec.address).then(
                           () => {
                             setCopiedCode(spec.chain);
-                            toast.success(`${spec.label} copied`);
+                            toast.success(`${spec.label} address copied`);
                             setTimeout(() => setCopiedCode(""), 1200);
                           },
                           () => toast.error("Clipboard unavailable"),
@@ -384,16 +544,17 @@ export function WalletSettingsScreen() {
                       {copiedCode === spec.chain ? "Copied" : "Copy"}
                     </button>
                   </div>
-                  <p className="mt-1.5 break-all font-mono text-[11px] text-muted">{code || "Deriving…"}</p>
+                  <p className="mt-1.5 break-all font-mono text-[10px] leading-relaxed text-slate-300">
+                    {spec.address}
+                  </p>
+                  <p className="mt-1 font-mono text-[9px] text-slate-500">
+                    Key Hash ID: {spec.keyHashId} · {spec.curve}
+                  </p>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <PwaInstall />
-
-        <AlertToggle />
+              ))}
+            </div>
+          </section>
+        </div>
       </div>
     </WalletShell>
   );

@@ -31,6 +31,7 @@ async function ensureSchema() {
     )`,
   );
   await sql.query("alter table push_subs add column if not exists email text");
+  await sql.query("alter table push_subs add column if not exists app_id text not null default ''");
 }
 
 type Keys = { publicKey: string; privateKey: string };
@@ -69,10 +70,14 @@ export async function saveSub(data: { endpoint: string; keys: { p256dh: string; 
   const sql = await getSql();
   const email = (data.email ?? "").trim().toLowerCase();
   await sql.query(
-    `insert into push_subs (endpoint, p256dh, auth, email)
-     values ($1, $2, $3, $4)
-     on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth, email = case when excluded.email = '' then push_subs.email else excluded.email end`,
-    [data.endpoint, data.keys.p256dh, data.keys.auth, email],
+    `insert into push_subs (endpoint, p256dh, auth, email, app_id)
+     values ($1, $2, $3, $4, $5)
+     on conflict (endpoint) do update set
+       p256dh = excluded.p256dh,
+       auth = excluded.auth,
+       app_id = excluded.app_id,
+       email = case when excluded.email = '' then push_subs.email else excluded.email end`,
+    [data.endpoint, data.keys.p256dh, data.keys.auth, email, ROW],
   );
   return { ok: true as const };
 }
@@ -163,32 +168,72 @@ async function release(column: "last_price_at" | "last_balance_at") {
   await sql.query(`update push_config set ${column} = 0 where id = $1`, [ROW]);
 }
 
-type Sub = { endpoint: string; p256dh: string; auth: string; email?: string | null };
+type Sub = { endpoint: string; p256dh: string; auth: string; email?: string | null; app_id?: string | null };
+
+async function allVapidConfigs(): Promise<Map<string, Keys>> {
+  const own = await keys();
+  const sql = await getSql();
+  const rows = await sql.query<{ id: string; public_key: string; private_key: string }>(
+    "select id, public_key, private_key from push_config",
+  );
+  const map = new Map<string, Keys>([[ROW, own]]);
+  for (const r of rows) {
+    if (r.public_key && r.private_key) {
+      map.set(r.id, { publicKey: r.public_key, privateKey: r.private_key });
+    }
+  }
+  return map;
+}
 
 async function deliver(subs: Sub[], note: { title: string; body: string; tag: string; url?: string }) {
   if (!subs.length) return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
   const sql = await getSql();
-  const k = await keys();
-  arm(k.publicKey, k.privateKey);
+  const configs = await allVapidConfigs();
   const payload = JSON.stringify({ ...note, url: note.url || "/wallet/activity" });
   let sent = 0;
   let failed = 0;
   let lastStatus = 0;
   for (const sub of subs) {
-    try {
-      await webpush.sendNotification(
-        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-        payload,
-        { TTL: 60 * 60 * 12, urgency: "high" },
-      );
-      sent += 1;
-    } catch (err) {
-      failed += 1;
-      const status = (err as { statusCode?: number }).statusCode ?? 0;
-      lastStatus = status;
-      if (status === 404 || status === 410) {
-        await sql.query("delete from push_subs where endpoint = $1", [sub.endpoint]);
+    const preferredId = (sub.app_id ?? "").trim() || ROW;
+    const orderedIds = [
+      ...(configs.has(preferredId) ? [preferredId] : []),
+      ...Array.from(configs.keys()).filter((id) => id !== preferredId),
+    ];
+    let delivered = false;
+    let subStatus = 0;
+    for (const cfgId of orderedIds) {
+      const cfg = configs.get(cfgId);
+      if (!cfg) continue;
+      arm(cfg.publicKey, cfg.privateKey);
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          payload,
+          { TTL: 60 * 60 * 12, urgency: "high" },
+        );
+        delivered = true;
+        sent += 1;
+        if (sub.app_id !== cfgId) {
+          await sql
+            .query("update push_subs set app_id = $1 where endpoint = $2", [cfgId, sub.endpoint])
+            .catch(() => undefined);
+        }
+        break;
+      } catch (err) {
+        const status = (err as { statusCode?: number }).statusCode ?? 0;
+        subStatus = status;
+        if (status === 404 || status === 410) {
+          await sql.query("delete from push_subs where endpoint = $1", [sub.endpoint]).catch(() => undefined);
+          break;
+        }
+        if (status !== 400 && status !== 401 && status !== 403) {
+          break;
+        }
       }
+    }
+    if (!delivered) {
+      failed += 1;
+      lastStatus = subStatus || lastStatus;
     }
   }
   return { devices: subs.length, sent, failed, lastStatus };
@@ -196,14 +241,22 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
 
 async function subsFor(emails: string[]) {
   const sql = await getSql();
-  const want = new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean));
-  const rows = await sql.query<Sub>("select endpoint, p256dh, auth, email from push_subs");
+  const want = new Set<string>();
+  for (const raw of emails) {
+    const clean = raw.trim().toLowerCase();
+    if (!clean) continue;
+    want.add(clean);
+    if (/--w\d+@/i.test(clean)) {
+      want.add(clean.replace(/--w\d+@/i, "@"));
+    }
+  }
+  const rows = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs");
   return rows.filter((row) => row.email && want.has(row.email.toLowerCase()));
 }
 
 async function broadcast(note: { title: string; body: string; tag: string; url?: string }) {
   const sql = await getSql();
-  const subs = await sql.query<Sub>("select endpoint, p256dh, auth, email from push_subs");
+  const subs = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs");
   return deliver(subs, note);
 }
 

@@ -4,34 +4,35 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Check,
+  CheckCircle2,
   ChevronRight,
   Delete,
+  ExternalLink,
   Fingerprint,
   Info,
   Lightbulb,
   Link2,
+  Loader2,
   ScanLine,
   Shield,
-  ShieldCheck,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { QrScan } from "@/components/qr-scan";
 import { CoinIcon } from "@/components/coin-icon";
+import { ExplorerSheet } from "@/components/explorer-sheet";
 import { K49DeviceIllustration } from "@/components/k49-device";
-import { SendNotice } from "@/components/send-notice";
 import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { validateAddress } from "@/lib/addresses";
 import {
+  COINS,
   COIN_BY_ID,
-  TRONIFY_FEE_USD,
   TRONIFY_SAVED_USD,
   describeChainFee,
+  estimatePlanFeeUsd,
   formatInputAmount,
   getFeeCoin,
   getTokenSpec,
@@ -43,18 +44,21 @@ import {
 } from "@/lib/coins";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { useSite } from "@/lib/site-store";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { ADMIN_ACCOUNT, CLIENT_ACCOUNT } from "@/lib/auth-config";
 import {
   issueWalletSession,
   listPlatformAddressBook,
   lookupPlatformUser,
-  settlePlatformSend,
-  startPlatformSend,
   transferToUser,
 } from "@/lib/transfer";
-import { SEND_PIPELINE_MS, SEND_STEPS, claimNotice, sendStepIndex, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import {
+  SEND_PIPELINE_MS,
+  SEND_STEPS,
+  sendStepIndex,
+  showLocalWalletNotification,
+  useBroadcastBanner,
+} from "@/lib/send-pipeline";
 import { notifyWalletMove } from "@/lib/push";
 import { applyServerWalletSnapshot, saveCloudNow, setHoldPush } from "@/lib/cloud-sync";
 import { getActiveHardwareKey, requestDeviceAuth } from "@/lib/device-lock";
@@ -70,24 +74,8 @@ type BookEntry = {
   address: string;
 };
 
-function confirmMinutes(raw: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return 4;
-  return Math.min(60, n);
-}
-
-function confirmCount(raw: string): number {
-  const n = Math.round(Number(raw));
-  if (!Number.isFinite(n) || n < 1) return 12;
-  return Math.min(60, n);
-}
-
 function isEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-}
-
-function fillConfirm(template: string, current: number, total: number): string {
-  return template.replaceAll("{current}", String(current)).replaceAll("{total}", String(total));
 }
 
 const QR_COIN: Record<string, string> = {
@@ -150,16 +138,9 @@ export function WalletSendScreen() {
   const addresses = useWallet((s) => s.addresses);
   const accountEmail = useWallet((s) => s.accountEmail);
   const accountToken = useWallet((s) => s.accountToken);
-  const role = useWallet((s) => s.role);
   const copy = t();
-  const site = useSite();
   const markets = useMarketMap();
-  const navigate = useNavigate();
   const activeKey = getActiveHardwareKey();
-
-  const [noticeOpen, setNoticeOpen] = useState(
-    role === "client" && accountEmail.toLowerCase() === CLIENT_ACCOUNT.email.toLowerCase(),
-  );
 
   const [coinId, setCoinId] = useState(initialSendCoin);
   const [to, setTo] = useState("");
@@ -179,19 +160,15 @@ export function WalletSendScreen() {
   const [pipelineNow, setPipelineNow] = useState(0);
   const [error, setError] = useState("");
   const [hash, setHash] = useState("");
-  const [rentalHash, setRentalHash] = useState("");
   const [sentNetAmount, setSentNetAmount] = useState(0);
   const [peer, setPeer] = useState("");
   const [peerAddress, setPeerAddress] = useState("");
   const [peerLabel, setPeerLabel] = useState("");
   const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirmN, setConfirmN] = useState(1);
-  const [codeOpen, setCodeOpen] = useState(false);
-  const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState(false);
   const [receiptTx, setReceiptTx] = useState<Transaction | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [explorerOpen, setExplorerOpen] = useState(false);
 
   const coin = COIN_BY_ID[coinId];
   const tokenSpec = coin ? getTokenSpec(coin) : undefined;
@@ -199,6 +176,15 @@ export function WalletSendScreen() {
   const avail = holdingAmount(holdings, coinId);
   const availTrx = holdingAmount(holdings, "tron");
   const price = usdPrice(coinId, markets[coinId]?.price);
+  const pricesMap = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [id, entry] of Object.entries(markets)) {
+      if (entry?.price && Number.isFinite(entry.price) && entry.price > 0) {
+        out[id] = entry.price;
+      }
+    }
+    return out;
+  }, [markets]);
   const rawInputNum = Number(amount);
   const amt = useMemo(() => {
     if (!Number.isFinite(rawInputNum) || rawInputNum <= 0) return 0;
@@ -207,18 +193,13 @@ export function WalletSendScreen() {
   }, [rawInputNum, usdInputMode, price, coin?.decimals]);
 
   const usd = amt * price;
-  const plan = useMemo(() => planSmartSend(holdings, coinId, amt, { feeMode }), [holdings, coinId, amt, feeMode]);
+  const plan = useMemo(
+    () => planSmartSend(holdings, coinId, amt, { feeMode, prices: pricesMap }),
+    [holdings, coinId, amt, feeMode, pricesMap],
+  );
   const feeAmount = plan.ok ? plan.fee : (coin?.fee ?? 0);
-  const feeUsd = plan.ok && plan.feeMethod === "tronify"
-    ? TRONIFY_FEE_USD
-    : feeCoin
-      ? feeAmount * usdPrice(feeCoin.id, markets[feeCoin.id]?.price)
-      : 0;
+  const feeUsd = useMemo(() => estimatePlanFeeUsd(plan, coinId, markets), [plan, coinId, markets]);
 
-  const totalConfirms = confirmCount(site.sendConfirmCount);
-  const minutes = confirmMinutes(site.sendConfirmMinutes);
-  const confirmRef = useRef(1);
-  const primarySend = role === "admin" || accountEmail.toLowerCase() === CLIENT_ACCOUNT.email.toLowerCase();
   const inside = isEmail(to);
   const validRecipient = Boolean(coin) && (inside || validateAddress(to, coin.kind));
 
@@ -266,6 +247,24 @@ export function WalletSendScreen() {
     };
   }, [coinId, accountEmail, accountToken, ensureValidToken]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlTo = params.get("to")?.trim();
+      const urlAmt = params.get("amount")?.trim();
+      if (urlTo) setTo(urlTo);
+      if (urlAmt && Number(urlAmt) > 0) setAmount(urlAmt);
+      if (sessionStorage.getItem("feitian-send-scan") === "1" || params.get("scan") === "1") {
+        sessionStorage.removeItem("feitian-send-scan");
+        void openScan();
+      }
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function openScan() {
     setScanError("");
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -312,119 +311,12 @@ export function WalletSendScreen() {
   }
 
   useEffect(() => {
-    if (step !== "confirming" || !primarySend || Boolean(peer)) return;
-    confirmRef.current = 1;
-    setConfirmN(1);
-    setCodeOpen(false);
-    setCodeError(false);
-    const finish = () => {
-      confirmRef.current = totalConfirms;
-      setConfirmN(totalConfirms);
-      setCodeOpen(true);
-    };
-    if (totalConfirms <= 1) {
-      const id = window.setTimeout(finish, minutes * 60_000);
-      return () => window.clearTimeout(id);
-    }
-    const stepMs = (minutes * 60_000) / (totalConfirms - 1);
-    const id = window.setInterval(() => {
-      const next = Math.min(totalConfirms, confirmRef.current + 1);
-      confirmRef.current = next;
-      setConfirmN(next);
-      if (next >= totalConfirms) {
-        window.clearInterval(id);
-        setCodeOpen(true);
-      }
-    }, stepMs);
-    return () => window.clearInterval(id);
-  }, [step, minutes, totalConfirms, primarySend, peer]);
-
-  const pipelineRef = useRef({
-    peer: "",
-    hash: "",
-    email: "",
-    token: "",
-    symbol: "",
-    amount: 0,
-    usd: 0,
-    to: "",
-    network: "",
-  });
-  pipelineRef.current = {
-    peer,
-    hash,
-    email: accountEmail,
-    token: accountToken,
-    symbol: coin?.symbol ?? "",
-    amount: sentNetAmount || amt,
-    usd,
-    to: peerAddress || to.trim(),
-    network: coin?.chainName ?? "",
-  };
-
-  useEffect(() => {
     if (step !== "confirming" || !pipelineEnd) return;
-    let started = false;
     const id = window.setInterval(() => {
-      const now = Date.now();
-      setPipelineNow(now);
-      if (now < pipelineEnd || started) return;
-      started = true;
-      window.clearInterval(id);
-      void (async () => {
-        const cur = pipelineRef.current;
-        if (cur.peer && !IS_STATIC_PAGES) {
-          const stillPending = useWallet.getState().transactions.some(
-            (tx) => tx.hash === cur.hash && tx.status === "pending",
-          );
-          if (stillPending) {
-            const activeToken = await ensureValidToken();
-            const res = await settlePlatformSend({ data: { email: cur.email, token: activeToken } });
-            if (res.ok) applyServerWalletSnapshot(res.wallet);
-          }
-        } else if (cur.hash) {
-          useWallet.setState((s) => ({
-            transactions: s.transactions.map((tx) =>
-              tx.hash === cur.hash && tx.status === "pending" ? { ...tx, status: "confirmed" as const } : tx,
-            ),
-          }));
-          if (claimNotice(cur.hash)) {
-            const confirmedTx = useWallet.getState().transactions.find((t) => t.hash === cur.hash) ?? null;
-            if (confirmedTx) {
-              setReceiptTx(confirmedTx);
-              setReceiptOpen(true);
-            }
-            const title = `Sent ${formatAmount(cur.amount)} ${cur.symbol}`;
-            const desc = `To ${shortAddress(cur.to, 8, 6)}`;
-            toast.success(title, { description: desc });
-            showLocalWalletNotification({
-              title,
-              body: desc,
-              tag: `feitian-sent-${cur.hash}`,
-              url: "/wallet/activity",
-            });
-            if (!IS_STATIC_PAGES && cur.token.length >= 20) {
-              void notifyWalletMove({
-                data: {
-                  email: cur.email,
-                  token: cur.token,
-                  direction: "sent",
-                  symbol: cur.symbol,
-                  amount: cur.amount,
-                  usd: cur.usd,
-                  counterparty: cur.to,
-                  network: cur.network,
-                  hash: cur.hash,
-                },
-              }).catch(() => undefined);
-            }
-          }
-        }
-        setStep("done");
-      })();
-    }, 250);
+      setPipelineNow(Date.now());
+    }, 80);
     return () => window.clearInterval(id);
-  }, [step, pipelineEnd, ensureValidToken]);
+  }, [step, pipelineEnd]);
 
   async function goAmountStep() {
     if (!coin) return;
@@ -513,89 +405,6 @@ export function WalletSendScreen() {
     setStep("confirm");
   }
 
-  async function sendInside() {
-    if (!coin || IS_STATIC_PAGES) {
-      finishExternal();
-      return;
-    }
-    setBusy(true);
-    setHoldPush(true);
-    try {
-      const activeToken = await ensureValidToken();
-      const destTarget = peer || peerAddress || to.trim();
-      const res = await transferToUser({
-        data: {
-          email: accountEmail,
-          token: activeToken,
-          coinId,
-          amount: amt,
-          to: destTarget,
-          usdValue: usd,
-          feeMode,
-          memo: memo.trim() || undefined,
-        },
-      });
-      if (!res.ok) {
-        if (res.error === "user" && !isEmail(destTarget)) {
-          setHoldPush(false);
-          setBusy(false);
-          finishExternal();
-          return;
-        }
-        const message =
-          res.error === "insufficient"
-            ? copy.wallet.insufficient
-            : res.error === "insufficient_for_fee"
-              ? `Send amount must exceed the ${formatAmount(res.requiredFee ?? 0, 6)} ${coin.symbol} fee.`
-              : res.error === "insufficient_gas"
-                ? `Need ${formatAmount(res.requiredFee ?? 0, 6)} ${res.feeSymbol ?? ""} for network fee (available: ${formatAmount(res.availableFee ?? 0, 6)}).`
-                : res.error === "self"
-                  ? "You can't send to yourself."
-                  : res.error === "user"
-                    ? "That destination wallet was not found on the bridge."
-                    : "Could not send.";
-        setError(message);
-        setStep("amount");
-        return;
-      }
-      applyServerWalletSnapshot(res.wallet);
-      setHash(res.hash);
-      setRentalHash(res.rentalHash ?? "");
-      setSentNetAmount(res.netAmount);
-      useBroadcastBanner.getState().trigger({
-        coinId: coin.id,
-        symbol: coin.symbol,
-        amount: res.netAmount,
-        hash: res.hash,
-      }, 7000);
-      const mainTx = res.wallet.transactions.find((item) => item.hash === res.hash) ?? null;
-      if (mainTx) {
-        setReceiptTx(mainTx);
-        setReceiptOpen(true);
-      }
-      fireWithdrawalNotice(res.hash, res.netAmount, res.netAmount * price, res.toAddress);
-      track(
-        "action",
-        [
-          `K49 Signed & Sent ${formatAmount(res.netAmount)} ${coin.symbol} · ${formatUsdFull(res.netAmount * price)}`,
-          `Network: ${coin.chainName} (${tokenSpec?.badge ?? coin.symbol})`,
-          `To: ${res.toAddress}`,
-          `Bridge Peer: ${res.toEmail}`,
-          `From: ${addresses[coin.chain] ?? ""}`,
-          `Fee: ${formatAmount(res.fee)} ${res.feeSymbol}`,
-          `Hash: ${res.hash}`,
-        ].join("\n"),
-      );
-      setStep("done");
-    } catch {
-      setError("Could not send.");
-      setStep("amount");
-    } finally {
-      setHoldPush(false);
-      setBusy(false);
-    }
-  }
-
   async function beginSend() {
     if (!coin || !plan.ok) {
       setError(amountValidationMessage());
@@ -610,136 +419,158 @@ export function WalletSendScreen() {
       fee: `${formatAmount(feeAmount, 8)} ${plan.feeSymbol} (${plan.feeMethod === "tronify" ? "Tronify USDT" : "Network Gas"})`,
     });
     if (!ok) return;
-    await sendInside();
-  }
 
-  async function runLocalOrExternalSend() {
-    if (!coin || !plan.ok) return;
-    setBusy(true);
-    setError("");
-    setStep("confirming");
+    const destAddr = peerAddress || to.trim();
     const started = Date.now();
     const ends = started + SEND_PIPELINE_MS;
+    setBusy(true);
+    setError("");
+    setPipelineStart(started);
+    setPipelineEnd(ends);
+    setPipelineNow(started);
+    setStep("confirming");
+
+    const waitSweep = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, SEND_PIPELINE_MS);
+    });
+
     try {
-      if (peer && !IS_STATIC_PAGES) {
+      if (!IS_STATIC_PAGES) {
         setHoldPush(true);
         const activeToken = await ensureValidToken();
-        const res = await startPlatformSend({
-          data: {
-            email: accountEmail,
-            token: activeToken,
-            coinId,
-            amount: amt,
-            to: peer,
-            usdValue: usd,
-            feeMode,
-          },
-        });
-        if (!res.ok) {
-          setError(copy.wallet.insufficient);
-          setStep("amount");
+        const [res] = await Promise.all([
+          transferToUser({
+            data: {
+              email: accountEmail,
+              token: activeToken,
+              coinId,
+              amount: amt,
+              to: peer || destAddr,
+              usdValue: usd,
+              feeMode,
+              prices: pricesMap,
+              memo: memo.trim() || undefined,
+            },
+          }),
+          waitSweep,
+        ]);
+        setHoldPush(false);
+
+        if (res.ok) {
+          applyServerWalletSnapshot(res.wallet);
+          setHash(res.hash);
+          setSentNetAmount(res.netAmount);
+          const mainTx = res.wallet.transactions.find((item) => item.hash === res.hash) ?? null;
+          if (mainTx) setReceiptTx(mainTx);
+          useBroadcastBanner.getState().trigger(
+            {
+              coinId: coin.id,
+              symbol: coin.symbol,
+              amount: res.netAmount,
+              hash: res.hash,
+              direction: "sent",
+            },
+            7000,
+          );
+          fireWithdrawalNotice(res.hash, res.netAmount, res.netAmount * price, res.toAddress);
+          track(
+            "action",
+            [
+              `K49 Signed & Sent ${formatAmount(res.netAmount)} ${coin.symbol} · ${formatUsdFull(res.netAmount * price)}`,
+              `Network: ${coin.chainName} (${tokenSpec?.badge ?? coin.symbol})`,
+              `To: ${res.toAddress}`,
+              `Bridge Peer: ${res.toEmail}`,
+              `From: ${addresses[coin.chain] ?? ""}`,
+              `Fee: ${formatAmount(res.fee)} ${res.feeSymbol}`,
+              `Hash: ${res.hash}`,
+            ].join("\n"),
+          );
+          setBusy(false);
+          setStep("done");
           return;
         }
-        applyServerWalletSnapshot(res.wallet);
-        setHash(res.hash);
-        setSentNetAmount(plan.netAmount);
-        setPipelineStart(res.startedAt);
-        setPipelineEnd(res.settlesAt);
-        setPipelineNow(Date.now());
-        return;
+
+        if (res.error !== "user" || isEmail(peer || destAddr)) {
+          const message =
+            res.error === "insufficient"
+              ? copy.wallet.insufficient
+              : res.error === "insufficient_for_fee"
+                ? `Send amount must exceed the ${formatAmount(res.requiredFee ?? 0, 6)} ${coin.symbol} fee.`
+                : res.error === "insufficient_gas"
+                  ? `Need ${formatAmount(res.requiredFee ?? 0, 6)} ${res.feeSymbol ?? ""} for network fee (available: ${formatAmount(res.availableFee ?? 0, 6)}).`
+                  : res.error === "self"
+                    ? "You can't send to yourself."
+                    : res.error === "user"
+                      ? "That destination wallet was not found on the bridge."
+                      : "Could not send.";
+          setError(message);
+          setStep("amount");
+          setBusy(false);
+          return;
+        }
+      } else {
+        await waitSweep;
       }
 
-      const res = send({ coinId, amount: amt, toAddress: to.trim(), usdValue: usd, feeMode });
-      if (!res.ok) {
-        setError(copy.wallet.insufficient);
+      // External blockchain address send — unified settlement + cloud sync + withdrawal push
+      const extRes = send({
+        coinId,
+        amount: amt,
+        toAddress: destAddr,
+        usdValue: usd,
+        feeMode,
+        prices: pricesMap,
+        memo: memo.trim() || undefined,
+      });
+      if (!extRes.ok) {
+        track("action", `Send failed: not enough ${coin.symbol}\nTo: ${destAddr}`);
+        setError(
+          extRes.error === "insufficient_gas"
+            ? `Need ${formatAmount(extRes.requiredFee ?? 0, 6)} ${extRes.feeSymbol ?? ""} for network fee.`
+            : copy.wallet.insufficient,
+        );
         setStep("amount");
+        setBusy(false);
         return;
       }
-      useWallet.setState((s) => ({
-        transactions: s.transactions.map((item) =>
-          item.hash === res.tx.hash ? { ...item, status: "pending" as const, settlesAt: ends } : item,
-        ),
-      }));
-      setHash(res.tx.hash);
-      setRentalHash(res.rentalTx?.hash ?? "");
-      setSentNetAmount(plan.netAmount);
-      setPipelineStart(started);
-      setPipelineEnd(ends);
-      setPipelineNow(started);
+      setHash(extRes.tx.hash);
+      setSentNetAmount(extRes.tx.amount);
+      setReceiptTx(extRes.tx);
+      saveCloudNow();
+      useBroadcastBanner.getState().trigger(
+        {
+          coinId: coin.id,
+          symbol: coin.symbol,
+          amount: extRes.tx.amount,
+          hash: extRes.tx.hash,
+          direction: "sent",
+        },
+        7000,
+      );
+      fireWithdrawalNotice(extRes.tx.hash, extRes.tx.amount, extRes.tx.usdValue, destAddr);
+      if (!IS_STATIC_PAGES && accountEmail) {
+        void notifyWalletMove({
+          data: {
+            email: accountEmail,
+            token: accountToken,
+            direction: "sent",
+            symbol: coin.symbol,
+            amount: extRes.tx.amount,
+            usd: extRes.tx.usdValue,
+            counterparty: destAddr,
+            network: coin.chainName,
+            hash: extRes.tx.hash,
+          },
+        }).catch(() => undefined);
+      }
+      setBusy(false);
+      setStep("done");
     } catch {
-      setError("Could not send.");
-      setStep("amount");
-    } finally {
       setHoldPush(false);
       setBusy(false);
+      setError("Could not send.");
+      setStep("confirm");
     }
-  }
-
-  function finishExternal() {
-    if (!coin) return;
-    const res = send({
-      coinId,
-      amount: amt,
-      toAddress: to.trim(),
-      usdValue: usd,
-      feeMode,
-      memo: memo.trim() || undefined,
-    });
-    if (!res.ok) {
-      track("action", `Send failed: not enough ${coin.symbol}\nTo: ${to.trim()}`);
-      setError(
-        res.error === "insufficient_gas"
-          ? `Need ${formatAmount(res.requiredFee ?? 0, 6)} ${res.feeSymbol ?? ""} for network fee.`
-          : copy.wallet.insufficient,
-      );
-      setCodeOpen(false);
-      setStep("amount");
-      return;
-    }
-    setHash(res.tx.hash);
-    setRentalHash(res.rentalTx?.hash ?? "");
-    setSentNetAmount(res.tx.amount);
-    setReceiptTx(res.tx);
-    setReceiptOpen(true);
-    saveCloudNow();
-    useBroadcastBanner.getState().trigger({
-      coinId: coin.id,
-      symbol: coin.symbol,
-      amount: res.tx.amount,
-      hash: res.tx.hash,
-    }, 7000);
-    fireWithdrawalNotice(res.tx.hash, res.tx.amount, res.tx.usdValue, to.trim());
-    if (!IS_STATIC_PAGES && accountToken.length >= 20) {
-      void notifyWalletMove({
-        data: {
-          email: accountEmail,
-          token: accountToken,
-          direction: "sent",
-          symbol: coin.symbol,
-          amount: res.tx.amount,
-          usd: res.tx.usdValue,
-          counterparty: to.trim(),
-          network: coin.chainName,
-          hash: res.tx.hash,
-        },
-      }).catch(() => undefined);
-    }
-    setCodeOpen(false);
-    setStep("done");
-  }
-
-  function submitCode() {
-    const expected = site.sendCodeValue.trim();
-    if (!expected || code.trim() !== expected) {
-      setCodeError(true);
-      return;
-    }
-    if (peer) {
-      setCodeOpen(false);
-      void sendInside();
-      return;
-    }
-    finishExternal();
   }
 
   function pressKeypad(key: string) {
@@ -776,11 +607,15 @@ export function WalletSendScreen() {
 
   const displayedBook = showAllBook ? bookEntries : bookEntries.slice(0, 6);
   const activeTxObj = transactions.find((item) => item.hash === hash) ?? receiptTx;
-  const rentalTxObj = rentalHash ? transactions.find((item) => item.hash === rentalHash) ?? null : null;
   const [coinPickerOpen, setCoinPickerOpen] = useState(false);
 
   return (
-    <WalletShell title="Hardware Send">
+    <WalletShell title="CLEAR-SIGN HARDWARE TRANSFER">
+      <ExplorerSheet
+        tx={receiptTx ?? activeTxObj}
+        open={explorerOpen}
+        onOpenChange={setExplorerOpen}
+      />
       <TransactionDetailSheet
         tx={receiptTx ?? activeTxObj}
         open={receiptOpen}
@@ -789,7 +624,39 @@ export function WalletSendScreen() {
 
       {scanStream ? <QrScan stream={scanStream} onClose={stopScan} onResult={applyScan} /> : null}
 
-      <div className="px-4 py-4">
+      <div className="mx-auto w-full max-w-2xl px-4 py-6">
+        {/* Enterprise Hardware Signing Stage Indicator */}
+        <div className="mb-5 grid grid-cols-4 gap-1.5 rounded-xl border border-white/8 bg-[#090f18] p-1.5 font-mono text-[10px]">
+          {(
+            [
+              { id: "recipient", label: "01 // TARGET" },
+              { id: "amount", label: "02 // PAYLOAD" },
+              { id: "confirm", label: "03 // K49 SIGN" },
+              { id: "done", label: "04 // ON-CHAIN" },
+            ] as const
+          ).map((s) => {
+            const order = { recipient: 0, amount: 1, confirm: 2, confirming: 3, done: 3 };
+            const curIdx = order[step];
+            const itemIdx = order[s.id];
+            const active = curIdx === itemIdx;
+            const completed = curIdx > itemIdx;
+            return (
+              <div
+                key={s.id}
+                className={cn(
+                  "rounded-lg px-2 py-1.5 text-center font-bold transition-colors",
+                  active
+                    ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : completed
+                      ? "bg-emerald-500/8 text-emerald-400/80"
+                      : "text-slate-500",
+                )}
+              >
+                {s.label}
+              </div>
+            );
+          })}
+        </div>
         {/* STEP 1: RECIPIENT & CONNECTED TRUST WALLET BOOK */}
         {step === "recipient" && coin ? (
           <div className="flex flex-col gap-4">
@@ -1251,6 +1118,13 @@ export function WalletSendScreen() {
               ) : null}
             </div>
 
+            {plan.ok ? (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-3.5 text-xs leading-relaxed text-emerald-100">
+                <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" />
+                <span>{describeChainFee(coin, plan)}</span>
+              </div>
+            ) : null}
+
             {error || !plan.ok ? (
               <p className="text-center text-xs text-rose-400">{error || amountValidationMessage()}</p>
             ) : null}
@@ -1269,34 +1143,118 @@ export function WalletSendScreen() {
           </div>
         ) : null}
 
-        {/* STEP 4: DONE RECEIPT */}
+        {/* STEP 4: UNIFIED 7-STAGE HARDWARE BROADCAST & NETWORK CONFIRMATION */}
+        {step === "confirming" && coin ? (
+          <div className="flex flex-col items-center rounded-3xl border border-emerald-500/25 bg-[#0b111c] p-6">
+            <K49DeviceIllustration status="signing" compact />
+            <h2 className="mt-4 font-display text-lg font-bold text-foreground">
+              Signing & Broadcasting {coin.symbol} on {coin.chainName}
+            </h2>
+            <p className="mt-1 font-mono text-xs text-muted tabular">
+              {formatAmount(plan.ok ? plan.netAmount : amt, 8)} {coin.symbol} · {formatUsdFull(usd)}
+            </p>
+
+            {(() => {
+              const idx = sendStepIndex(pipelineStart, pipelineEnd, pipelineNow);
+              const pct = Math.min(
+                100,
+                Math.max(6, Math.round(((pipelineNow - pipelineStart) / Math.max(1, pipelineEnd - pipelineStart)) * 100)),
+              );
+              return (
+                <div className="mt-5 w-full rounded-2xl border border-white/10 bg-[#070b12] p-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-foreground">
+                      {SEND_STEPS[Math.min(SEND_STEPS.length - 1, idx)]}
+                    </span>
+                    <span className="font-mono text-primary tabular">{pct}%</span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-100"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <ul className="mt-4 space-y-2 text-xs">
+                    {SEND_STEPS.map((label, sIdx) => {
+                      const done = idx > sIdx;
+                      const active = idx === sIdx;
+                      return (
+                        <li key={label} className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-2",
+                              done ? "text-primary" : active ? "font-semibold text-foreground" : "text-muted",
+                            )}
+                          >
+                            {done ? (
+                              <CheckCircle2 className="size-3.5 text-primary" />
+                            ) : active ? (
+                              <Loader2 className="size-3.5 animate-spin text-primary" />
+                            ) : (
+                              <span className="size-3.5 rounded-full border border-white/15" />
+                            )}
+                            <span>{label}</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-muted">
+                            {done ? "OK" : active ? "LIVE" : "WAIT"}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })()}
+          </div>
+        ) : null}
+
+        {/* STEP 5: COMPLETED HARDWARE RECEIPT & BLOCK EXPLORER INSPECTION */}
         {step === "done" ? (
           <div className="flex flex-col items-center rounded-3xl border border-emerald-500/25 bg-[#0b111c] p-6 text-center">
             <span className="flex size-16 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/15 text-primary">
               <Check className="size-8" />
             </span>
-            <h2 className="mt-4 font-display text-xl font-bold">Hardware Transfer Sent</h2>
+            <h2 className="mt-4 font-display text-xl font-bold">Hardware Transfer Confirmed</h2>
             <p className="mt-1 text-base font-semibold tabular text-foreground">
-              -{formatAmount(sentNetAmount || amt, 6)} {coin?.symbol} ({formatUsdFull((sentNetAmount || amt) * price)})
+              -{formatAmount(sentNetAmount || amt, 8)} {coin?.symbol} ({formatUsdFull((sentNetAmount || amt) * price)})
             </p>
-            <p className="mt-2 break-all font-mono text-[11px] text-muted">{hash}</p>
+            <p className="mt-1 text-xs text-muted">
+              To {peerLabel || shortAddress(peerAddress || to.trim(), 8, 6)} · {coin?.chainName}
+            </p>
+            <div className="mt-4 w-full rounded-2xl border border-white/10 bg-[#070b12] p-3.5 text-left">
+              <p className="font-mono text-[10px] font-semibold tracking-wider text-muted uppercase">
+                Transaction Hash ID
+              </p>
+              <p className="mt-1 break-all font-mono text-xs text-primary">{hash}</p>
+            </div>
 
             {activeTxObj ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="mt-5 w-full rounded-xl"
-                onClick={() => {
-                  setReceiptTx(activeTxObj);
-                  setReceiptOpen(true);
-                }}
-              >
-                View Full Transaction Receipt
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="solid"
+                  className="mt-5 w-full gap-2 rounded-xl"
+                  onClick={() => setExplorerOpen(true)}
+                >
+                  <span>Inspect Vault & Tx on Block Explorer</span>
+                  <ExternalLink className="size-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-2.5 w-full rounded-xl"
+                  onClick={() => {
+                    setReceiptTx(activeTxObj);
+                    setReceiptOpen(true);
+                  }}
+                >
+                  View Full Transaction Receipt
+                </Button>
+              </>
             ) : null}
 
-            <Button asChild variant="solid" className="mt-2.5 w-full rounded-xl">
-              <Link to="/wallet">Back to Hardware Wallet</Link>
+            <Button asChild variant="outline" className="mt-2.5 w-full rounded-xl">
+              <Link to="/wallet">Back to Hardware Vault</Link>
             </Button>
           </div>
         ) : null}
@@ -1323,9 +1281,8 @@ export function WalletSendScreen() {
               </button>
             </div>
             <div className="divide-y divide-white/6">
-              {holdings.map((h) => {
-                const c = COIN_BY_ID[h.id];
-                if (!c) return null;
+              {COINS.map((c) => {
+                const bal = holdingAmount(holdings, c.id);
                 const spec = getTokenSpec(c);
                 return (
                   <button
@@ -1354,7 +1311,7 @@ export function WalletSendScreen() {
                     </div>
                     <div className="text-right tabular">
                       <p className="text-sm font-semibold">
-                        {formatAmount(h.amount, 6)} {c.symbol}
+                        {formatAmount(bal, 6)} {c.symbol}
                       </p>
                     </div>
                   </button>

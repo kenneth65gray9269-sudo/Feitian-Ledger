@@ -1,9 +1,16 @@
 import { useState } from "react";
-import { Check, CheckCircle2, Copy, ExternalLink, X } from "lucide-react";
+import { Check, CheckCircle2, Copy, ExternalLink, Fingerprint, KeyRound, Wallet, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
-import { generateAddressFromSeed, sha256 } from "@/lib/addresses";
+import {
+  bytesToHex,
+  chainDerivationMeta,
+  deriveWalletKeyMaterial,
+  generateAddressFromSeed,
+  sha256,
+} from "@/lib/addresses";
 import { COIN_BY_ID, TOKEN_EXTRA, getCoin, getFeeCoin, usdPrice } from "@/lib/coins";
+import { getActiveHardwareKey } from "@/lib/device-lock";
 import { deriveTxChainMeta, getExplorer } from "@/lib/explorer";
 import { formatAmount, formatUsdFull } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
@@ -482,28 +489,65 @@ export function ExplorerSheet({
   const markets = useMarketMap();
   const holdings = useWallet((s) => s.holdings);
   const addresses = useWallet((s) => s.addresses);
+  const transactions = useWallet((s) => s.transactions);
+  const accountEmail = useWallet((s) => s.accountEmail);
+  const profile = useWallet((s) => s.profile);
+  const activeKey = getActiveHardwareKey();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   if (!tx) return null;
 
   const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol);
   const chain = coin?.chain ?? "btc";
+  const destCoin = tx.toCoinId ? COIN_BY_ID[tx.toCoinId] : undefined;
   const explorer = getExplorer(chain);
   const meta = deriveTxChainMeta(tx.hash || tx.id, tx.timestamp, chain, tx.status);
   const blockNum = meta.blockNumber ?? 894_127;
   const liveCoinPx = coin ? usdPrice(coin.id, markets[coin.id]?.price) : 1;
-  const feeCoin = getCoin(tx.feeSymbol || (coin ? getFeeCoin(coin).symbol : tx.symbol));
+  const nativeGasCoin = coin ? getFeeCoin(coin) : undefined;
+  const feeCoin = getCoin(tx.feeSymbol || (nativeGasCoin ? nativeGasCoin.symbol : tx.symbol));
   const feeCoinPx = feeCoin ? usdPrice(feeCoin.id, markets[feeCoin.id]?.price) : liveCoinPx;
   const displayUsd = tx.usdValue > 0 ? tx.usdValue : tx.amount * liveCoinPx;
   const currentBal = coin ? holdingAmount(holdings, coin.id) : 0;
+  const currentBalUsd = currentBal * liveCoinPx;
+  const nativeGasBal = nativeGasCoin ? holdingAmount(holdings, nativeGasCoin.id) : 0;
+  const destCoinBal = destCoin ? holdingAmount(holdings, destCoin.id) : 0;
 
-  const fromAddr =
-    tx.fromAddress ||
+  const myWalletAddr =
     addresses[chain] ||
-    (chain === "btc" ? "bc1q2w442f7f7d3a9k6e8s2m0p4x7v9c1n3r5t7y9u" : "0x71C...89A");
+    generateAddressFromSeed(coin?.kind ?? "btc", sha256(new TextEncoder().encode(`self:${accountEmail}:${chain}`)));
+  const externalPeerAddr = generateAddressFromSeed(
+    coin?.kind ?? "btc",
+    sha256(new TextEncoder().encode(`counterparty:${chain}:${tx.hash || tx.id}`)),
+  );
+  const fromAddr =
+    tx.fromAddress || (tx.type === "receive" || tx.type === "buy" ? externalPeerAddr : myWalletAddr);
   const toAddr =
     tx.toAddress ||
-    (chain === "btc" ? "bc1q9d7c5x3z1v8b6n4m2l0k9j8h7g6f5d4s3a2p1o" : "0x93B...41C");
+    (tx.type === "receive" || tx.type === "buy"
+      ? myWalletAddr
+      : tx.type === "swap" && destCoin
+        ? addresses[destCoin.chain] || externalPeerAddr
+        : externalPeerAddr);
+
+  const keyDomain = `${activeKey?.credentialId ?? ""}:${accountEmail || "FEITIAN-BIOPASS-K49-PRIMARY-V2"}`;
+  const keyMaterial = deriveWalletKeyMaterial(keyDomain, addresses);
+  const chainKeyInfo = keyMaterial.chains.find((c) => c.chain === chain);
+  const derivationSpec = chainDerivationMeta(chain);
+  const blockHashHex = bytesToHex(sha256(new TextEncoder().encode(`block-header:${chain}:${blockNum}`)));
+  const blockHash =
+    chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol" || chain === "dot"
+      ? `0x${blockHashHex}`
+      : blockHashHex;
+  const chainTxCount = transactions.filter((item) => {
+    const itemCoin = COIN_BY_ID[item.coinId];
+    const toItemCoin = item.toCoinId ? COIN_BY_ID[item.toCoinId] : undefined;
+    return itemCoin?.chain === chain || toItemCoin?.chain === chain;
+  }).length;
+  const ownerDisplay =
+    `${profile.firstName || ""} ${profile.lastName || ""}`.trim() ||
+    activeKey?.keyLabel ||
+    "FEITIAN BioPass K49 Enclave";
 
   const feeCoinAmt = tx.fee > 0 ? tx.fee : coin?.fee ?? 0.00000282;
   const feeSym = tx.feeSymbol || feeCoin?.symbol || coin?.symbol || "BTC";
@@ -779,7 +823,9 @@ export function ExplorerSheet({
                     </span>
                     <div className="text-right tabular">
                       <p className="font-mono text-xs font-bold text-[#05d18c]">
-                        +{formatAmount(tx.amount, 8)} {tx.symbol}
+                        {tx.type === "swap" && tx.toAmount && tx.toSymbol
+                          ? `+${formatAmount(tx.toAmount, 8)} ${tx.toSymbol}`
+                          : `+${formatAmount(tx.amount, 8)} ${tx.symbol}`}
                       </p>
                       <p className="text-[10px] text-zinc-400">{formatUsdFull(displayUsd)}</p>
                     </div>
@@ -812,13 +858,113 @@ export function ExplorerSheet({
             </div>
           )}
 
+          {/* Hardware Vault On-Chain State & BioPass K49 Enclave Attestation */}
+          <div className="rounded-2xl border border-emerald-500/30 bg-[#141923] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wallet className="size-4 text-[#05d18c]" />
+                <h3 className="font-display text-sm font-bold text-white">
+                  Hardware Vault State & K49 Attestation
+                </h3>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                <Fingerprint className="size-3" />
+                K49 FIDO2 Signed
+              </span>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-white/10 bg-[#0d1017] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                  Active Hardware Vault ({coin?.chainName ?? chain.toUpperCase()})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyVal("walletAddr", myWalletAddr)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#05d18c] hover:underline"
+                >
+                  {copiedKey === "walletAddr" ? <Check className="size-3 text-[#05d18c]" /> : <Copy className="size-3" />}
+                  {copiedKey === "walletAddr" ? "Copied" : "Copy Vault Address"}
+                </button>
+              </div>
+              <p className="mt-1 font-display text-xs font-bold text-white">{ownerDisplay}</p>
+              <p className="mt-1 font-mono text-[11px] break-all text-[#05d18c]">{myWalletAddr}</p>
+            </div>
+
+            <dl className="mt-3 divide-y divide-white/10 text-xs">
+              <div className="flex items-center justify-between gap-3 py-2">
+                <dt className="text-zinc-400">Post-Tx {coin?.symbol ?? tx.symbol} Vault Balance</dt>
+                <dd className="text-right font-mono font-semibold text-white tabular">
+                  {formatAmount(currentBal, 8)} {coin?.symbol ?? tx.symbol}{" "}
+                  <span className="text-zinc-400">({formatUsdFull(currentBalUsd)})</span>
+                </dd>
+              </div>
+
+              {tx.type === "swap" && destCoin ? (
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <dt className="text-zinc-400">Post-Tx {destCoin.symbol} Vault Balance</dt>
+                  <dd className="text-right font-mono font-semibold text-[#05d18c] tabular">
+                    {formatAmount(destCoinBal, 8)} {destCoin.symbol}
+                  </dd>
+                </div>
+              ) : null}
+
+              {nativeGasCoin && nativeGasCoin.id !== coin?.id ? (
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <dt className="text-zinc-400">Native {nativeGasCoin.symbol} Gas Balance</dt>
+                  <dd className="text-right font-mono text-zinc-200 tabular">
+                    {formatAmount(nativeGasBal, 6)} {nativeGasCoin.symbol}
+                  </dd>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between gap-3 py-2">
+                <dt className="text-zinc-400">Vault Chain Ledger Count</dt>
+                <dd className="font-mono text-zinc-200">
+                  {chainTxCount} {chainTxCount === 1 ? "transaction" : "transactions"} on {coin?.chainName ?? chain}
+                </dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2">
+                <dt className="inline-flex items-center gap-1 text-zinc-400">
+                  <KeyRound className="size-3 text-[#05d18c]" />
+                  <span>Enclave Key Hash ID</span>
+                </dt>
+                <dd className="font-mono text-[11px] text-zinc-200">
+                  {chainKeyInfo?.keyHashId ?? "0x9c41b2e8d1a0"} · [{keyMaterial.masterFingerprint}]
+                </dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2">
+                <dt className="text-zinc-400">HD Derivation Path</dt>
+                <dd className="font-mono text-[11px] text-zinc-200">
+                  {derivationSpec.derivationPath} ({derivationSpec.curve})
+                </dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2">
+                <dt className="text-zinc-400">Hardware Signature</dt>
+                <dd className="text-right font-mono text-[11px] text-[#05d18c]">
+                  {derivationSpec.signatureScheme} · FIDO2 UV
+                </dd>
+              </div>
+
+              <div className="flex items-start justify-between gap-3 py-2">
+                <dt className="shrink-0 text-zinc-400">Block Header Hash</dt>
+                <dd className="text-right font-mono text-[10px] break-all text-zinc-300">{blockHash}</dd>
+              </div>
+            </dl>
+          </div>
+
           {/* Details Table */}
           <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
             <h3 className="font-display text-sm font-bold text-white">Details</h3>
             <dl className="mt-3 divide-y divide-white/10 text-xs">
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-zinc-400">Status</dt>
-                <dd className="font-semibold text-[#05d18c]">Confirmed ({telemetry.confirmLabel})</dd>
+                <dd className={tx.status === "pending" ? "font-semibold text-amber-400" : "font-semibold text-[#05d18c]"}>
+                  {tx.status === "pending" ? "Broadcasting & Confirming" : `Confirmed (${telemetry.confirmLabel})`}
+                </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-zinc-400">
