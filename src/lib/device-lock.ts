@@ -75,13 +75,58 @@ function bytesToB64Url(bytes: Uint8Array): string {
   return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function b64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const clean = value.replace(/-/g, "+").replace(/_/g, "/");
-  const pad = clean.length % 4 === 0 ? "" : "=".repeat(4 - (clean.length % 4));
-  const raw = atob(clean + pad);
-  const buf = new ArrayBuffer(raw.length);
-  const out = new Uint8Array(buf);
-  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+function safeB64UrlToBytes(value: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    const trimmed = (value || "").trim();
+    if (!trimmed || !/^[A-Za-z0-9_-]{16,512}$/.test(trimmed)) return null;
+    const clean = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = clean.length % 4 === 0 ? "" : "=".repeat(4 - (clean.length % 4));
+    const raw = atob(clean + pad);
+    const buf = new ArrayBuffer(raw.length);
+    const out = new Uint8Array(buf);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function isRealHardwareCredentialId(id?: string | null): boolean {
+  if (!id) return false;
+  const clean = id.trim();
+  if (!clean || clean.startsWith("admin-") || clean.startsWith("web3-qr-")) return false;
+  return safeB64UrlToBytes(clean) !== null;
+}
+
+let cachedServerVaultIds: string[] = [];
+
+export async function prefetchHardwareVaultIds(): Promise<string[]> {
+  try {
+    const listed = await listHardwareVaults();
+    const ids = (listed.vaults ?? [])
+      .map((v) => v.credentialId)
+      .filter((id) => isRealHardwareCredentialId(id));
+    cachedServerVaultIds = Array.from(new Set(ids));
+    return cachedServerVaultIds;
+  } catch {
+    return cachedServerVaultIds;
+  }
+}
+
+function toDescriptorList(ids: string[]): PublicKeyCredentialDescriptor[] {
+  const out: PublicKeyCredentialDescriptor[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!isRealHardwareCredentialId(id) || seen.has(id)) continue;
+    const bytes = safeB64UrlToBytes(id);
+    if (!bytes) continue;
+    seen.add(id);
+    out.push({
+      type: "public-key",
+      id: bytes,
+      transports: ["usb", "nfc"],
+    });
+  }
   return out;
 }
 
@@ -136,21 +181,24 @@ export function formatWebAuthnError(err: unknown): string {
       return "This browser does not support external FIDO2/WebAuthn hardware keys.";
     }
     if (err.message === "UNREGISTERED_KEY") {
-      return "No registered Feitian BioPass K49 key found. Plug in your physical Feitian BioPass FIDO2 K49 key via USB-C (or hold via NFC) and click Step 1: Connect Key & Create Wallet.";
+      return "No registered Feitian BioPass K49 key found. Plug in your physical Feitian BioPass FIDO2 K49 key via USB-C (or hold via NFC) and click Provision New BioPass K49 Hardware Vault.";
+    }
+    if (err.message === "ALREADY_REGISTERED_KEY") {
+      return "This Feitian BioPass K49 key is already registered. Tap 'Authenticate Existing K49 Hardware Vault' below to unlock your existing wallet.";
     }
     if (err.message === "BIOMETRIC_UV_REQUIRED") {
-      return "Step 2 (Fingerprint Scan on Feitian BioPass K49) is required before entering your wallet.";
+      return "Step 2 (Sensor Touch / Fingerprint Scan on Feitian BioPass K49) is required before entering your wallet.";
     }
     if (err.name === "NotAllowedError" || err.name === "AbortError") {
-      return "No physical Feitian BioPass FIDO2 K49 security key was detected or the touch prompt was cancelled. Plug your physical K49 key into your phone's USB-C port (or hold it via NFC) and touch the circular sensor when prompted.";
+      return `No physical Feitian BioPass FIDO2 K49 security key was detected or the touch prompt was cancelled. Plug your physical K49 key into your phone's USB-C port (or hold it via NFC) and touch the circular sensor when prompted. (${err.name})`;
     }
     if (err.name === "InvalidStateError") {
-      return "This credential already exists on the key. Click Create New Hardware Wallet again to generate a fresh vault slot.";
+      return "This Feitian BioPass K49 key is already registered on this site. Tap 'Authenticate Existing K49 Hardware Vault' below to unlock it.";
     }
     if (err.name === "SecurityError") {
       return "WebAuthn origin security check failed. Ensure you are accessing FEITIAN LEDGER over a secure HTTPS domain.";
     }
-    return err.message;
+    return err.name && err.name !== "Error" ? `${err.message} (${err.name})` : err.message;
   }
   return "Physical Feitian BioPass K49 hardware verification failed. Connect your security key via USB-C or NFC.";
 }
@@ -171,7 +219,7 @@ export function getSavedHardwareWallets(): ActiveHardwareKey[] {
       for (const item of parsed) {
         if (!item || typeof item !== "object") continue;
         const rec = item as Partial<ActiveHardwareKey>;
-        if (!rec.credentialId || !rec.walletEmail) continue;
+        if (!rec.credentialId || !rec.walletEmail || !isRealHardwareCredentialId(rec.credentialId)) continue;
         const ownerEmail = normalizeAccountOwnerEmail(rec.walletEmail);
         if (seenCreds.has(rec.credentialId) || seenOwners.has(ownerEmail)) continue;
         seenCreds.add(rec.credentialId);
@@ -187,7 +235,7 @@ export function getSavedHardwareWallets(): ActiveHardwareKey[] {
       }
     }
     const active = getActiveHardwareKey();
-    if (active && active.uvVerified) {
+    if (active && active.uvVerified && isRealHardwareCredentialId(active.credentialId)) {
       const activeOwner = normalizeAccountOwnerEmail(active.walletEmail);
       if (!seenCreds.has(active.credentialId) && !seenOwners.has(activeOwner)) {
         list.unshift({
@@ -203,7 +251,14 @@ export function getSavedHardwareWallets(): ActiveHardwareKey[] {
 }
 
 export function upsertSavedHardwareWallet(entry: ActiveHardwareKey) {
-  if (typeof window === "undefined" || !entry.credentialId || !entry.walletEmail) return;
+  if (
+    typeof window === "undefined" ||
+    !entry.credentialId ||
+    !entry.walletEmail ||
+    !isRealHardwareCredentialId(entry.credentialId)
+  ) {
+    return;
+  }
   try {
     const isSubWallet = /--w\d+@/i.test(entry.walletEmail);
     const ownerEmail = normalizeAccountOwnerEmail(entry.walletEmail);
@@ -583,18 +638,20 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
   crypto.getRandomValues(userId);
   const userHex = bytesToHex(userId.subarray(0, 4));
 
+  // Build excludeCredentials synchronously from local + prefetched server IDs
+  // so navigator.credentials.create() executes immediately inside the user's tap gesture on Android Chrome.
   const excludeIds: string[] = [];
   for (const w of getSavedHardwareWallets()) {
-    if (w.credentialId && !w.credentialId.startsWith("admin-") && !excludeIds.includes(w.credentialId)) {
+    if (isRealHardwareCredentialId(w.credentialId) && !excludeIds.includes(w.credentialId)) {
       excludeIds.push(w.credentialId);
     }
   }
-  const serverVaults = await listHardwareVaults().catch(() => ({ ok: true as const, vaults: [] }));
-  for (const v of serverVaults.vaults) {
-    if (v.credentialId && !v.credentialId.startsWith("admin-") && !excludeIds.includes(v.credentialId)) {
-      excludeIds.push(v.credentialId);
+  for (const id of cachedServerVaultIds) {
+    if (isRealHardwareCredentialId(id) && !excludeIds.includes(id)) {
+      excludeIds.push(id);
     }
   }
+  const excludeCredentials = toDescriptorList(excludeIds);
 
   let created: PublicKeyCredential | null = null;
   markSystemPromptBusy(65000);
@@ -615,11 +672,7 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
           { type: "public-key", alg: -7 },
           { type: "public-key", alg: -257 },
         ],
-        excludeCredentials: excludeIds.map((id) => ({
-          type: "public-key" as const,
-          id: b64UrlToBytes(id),
-          transports: ["usb", "nfc"] as AuthenticatorTransport[],
-        })),
+        ...(excludeCredentials.length > 0 ? { excludeCredentials } : {}),
         authenticatorSelection: {
           authenticatorAttachment: "cross-platform",
           residentKey: "discouraged",
@@ -633,7 +686,17 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
   } catch (err) {
     // If this physical Feitian BioPass K49 is already registered on this domain, unlock the user's existing account!
     if (err instanceof Error && err.name === "InvalidStateError") {
-      return unlockWithFeitianK49();
+      try {
+        return await unlockWithFeitianK49();
+      } catch (unlockErr) {
+        if (
+          unlockErr instanceof Error &&
+          (unlockErr.name === "NotAllowedError" || unlockErr.name === "AbortError")
+        ) {
+          throw new Error("ALREADY_REGISTERED_KEY");
+        }
+        throw unlockErr;
+      }
     }
     throw err;
   } finally {
@@ -702,6 +765,11 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
     };
   }
 
+  if (isRealHardwareCredentialId(res.credentialId) && !cachedServerVaultIds.includes(res.credentialId)) {
+    cachedServerVaultIds = [res.credentialId, ...cachedServerVaultIds];
+  }
+
+  clearAdminProof();
   clearSessionUnlock();
   const pendingKey: ActiveHardwareKey = {
     credentialId: res.credentialId,
@@ -713,7 +781,7 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
   };
   saveActiveHardwareKey(pendingKey);
   const { useWallet } = await import("@/lib/store");
-  useWallet.setState({ authenticated: false, accountEmail: res.email, accountToken: res.token });
+  useWallet.setState({ authenticated: false, role: "client", accountEmail: res.email, accountToken: res.token });
   return pendingKey;
 }
 
@@ -742,6 +810,10 @@ export async function verifyAndActivateK49Fingerprint(
 
   if (!isSimulatedKey) {
     assertSecureWebAuthn();
+    const credBytes = safeB64UrlToBytes(active.credentialId);
+    if (!credBytes) {
+      throw new Error("UNREGISTERED_KEY");
+    }
     markSystemPromptBusy(65000);
     try {
       const assertion = (await navigator.credentials.get({
@@ -751,11 +823,11 @@ export async function verifyAndActivateK49Fingerprint(
           allowCredentials: [
             {
               type: "public-key",
-              id: b64UrlToBytes(active.credentialId),
+              id: credBytes,
               transports: ["usb", "nfc"],
             },
           ],
-          userVerification: "preferred",
+          userVerification: "discouraged",
           timeout: 60000,
         },
       })) as PublicKeyCredential | null;
@@ -825,26 +897,35 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
   const active = getActiveHardwareKey();
 
   const candidateIds: string[] = [];
-  if (specificCredentialId && !specificCredentialId.startsWith("admin-k49-")) {
-    candidateIds.push(specificCredentialId);
+  if (isRealHardwareCredentialId(specificCredentialId)) {
+    candidateIds.push(specificCredentialId!);
   }
   const savedLocal = getSavedHardwareWallets();
-  if (active?.credentialId && !active.credentialId.startsWith("admin-k49-") && !candidateIds.includes(active.credentialId)) {
+  if (active?.credentialId && isRealHardwareCredentialId(active.credentialId) && !candidateIds.includes(active.credentialId)) {
     candidateIds.push(active.credentialId);
   }
   for (const w of savedLocal) {
-    if (w.credentialId && !w.credentialId.startsWith("admin-k49-") && !candidateIds.includes(w.credentialId)) {
+    if (isRealHardwareCredentialId(w.credentialId) && !candidateIds.includes(w.credentialId)) {
       candidateIds.push(w.credentialId);
     }
   }
-  const listed = await listHardwareVaults().catch(() => ({ ok: true as const, vaults: [] }));
-  for (const v of listed.vaults) {
-    if (v.credentialId && !v.credentialId.startsWith("admin-k49-") && !candidateIds.includes(v.credentialId)) {
-      candidateIds.push(v.credentialId);
+  for (const id of cachedServerVaultIds) {
+    if (isRealHardwareCredentialId(id) && !candidateIds.includes(id)) {
+      candidateIds.push(id);
     }
   }
-
+  // Only fetch over the network synchronously if cache is empty, so Android Chrome preserves the tap gesture.
   if (candidateIds.length === 0) {
+    const freshIds = await prefetchHardwareVaultIds();
+    for (const id of freshIds) {
+      if (!candidateIds.includes(id)) candidateIds.push(id);
+    }
+  } else {
+    void prefetchHardwareVaultIds();
+  }
+
+  const allowCredentials = toDescriptorList(candidateIds);
+  if (allowCredentials.length === 0) {
     throw new Error("UNREGISTERED_KEY");
   }
 
@@ -858,12 +939,8 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
       publicKey: {
         challenge,
         rpId: window.location.hostname,
-        allowCredentials: candidateIds.map((id) => ({
-          type: "public-key" as const,
-          id: b64UrlToBytes(id),
-          transports: ["usb", "nfc"] as AuthenticatorTransport[],
-        })),
-        userVerification: "preferred",
+        allowCredentials,
+        userVerification: "discouraged",
         timeout: 60000,
       },
     })) as PublicKeyCredential | null;
@@ -881,6 +958,9 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
   const authenticatorDataB64 = bytesToB64Url(new Uint8Array(assertionResp.authenticatorData));
   const signatureB64 = bytesToB64Url(new Uint8Array(assertionResp.signature));
 
+  const targetEmail =
+    active && isRealHardwareCredentialId(active.credentialId) ? active.walletEmail : undefined;
+
   const unlocked = await unlockHardwareVault({
     data: {
       credentialId: matchedCredId,
@@ -889,7 +969,7 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
       clientDataB64,
       requireUv: true,
       biometricEnrolled: true,
-      targetWalletEmail: active?.walletEmail,
+      targetWalletEmail: targetEmail,
     },
   });
 
@@ -950,16 +1030,18 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array): Prom
   const challenge = new Uint8Array(challengeBytes.length);
   challenge.set(challengeBytes);
 
-  const allowIds = [active.credentialId];
+  const allowIds: string[] = [];
+  if (isRealHardwareCredentialId(active.credentialId)) {
+    allowIds.push(active.credentialId);
+  }
   for (const w of getSavedHardwareWallets()) {
-    if (
-      w.credentialId &&
-      !w.credentialId.startsWith("admin-") &&
-      !w.credentialId.startsWith("web3-qr-") &&
-      !allowIds.includes(w.credentialId)
-    ) {
+    if (isRealHardwareCredentialId(w.credentialId) && !allowIds.includes(w.credentialId)) {
       allowIds.push(w.credentialId);
     }
+  }
+  const allowCredentials = toDescriptorList(allowIds);
+  if (allowCredentials.length === 0) {
+    return false;
   }
 
   markSystemPromptBusy(65000);
@@ -969,12 +1051,8 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array): Prom
       publicKey: {
         challenge,
         rpId: window.location.hostname,
-        allowCredentials: allowIds.map((id) => ({
-          type: "public-key" as const,
-          id: b64UrlToBytes(id),
-          transports: ["usb", "nfc"] as AuthenticatorTransport[],
-        })),
-        userVerification: "preferred",
+        allowCredentials,
+        userVerification: "discouraged",
         timeout: 60000,
       },
     })) as PublicKeyCredential | null;

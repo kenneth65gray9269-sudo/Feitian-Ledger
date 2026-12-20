@@ -22,7 +22,7 @@ if (typeof window !== "undefined") {
 export function PwaRegister() {
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    const url = `/sw.js?v=19`;
+    const url = `/sw.js?v=20`;
     const onControllerChange = () => {
       if (sessionStorage.getItem("feitian-sw-v19-reloaded") === "1") return;
       sessionStorage.setItem("feitian-sw-v19-reloaded", "1");

@@ -129,6 +129,13 @@ function isPrivateClient() {
   ) {
     return false;
   }
+  if (
+    !wallet.authenticated &&
+    typeof window !== "undefined" &&
+    (window.location.pathname === "/" || window.location.pathname === "/login")
+  ) {
+    return false;
+  }
   return Boolean(wallet.authenticated || wallet.role === "client" || wallet.role === "admin");
 }
 

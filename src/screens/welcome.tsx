@@ -21,7 +21,9 @@ import {
   formatWebAuthnError,
   getActiveHardwareKey,
   getSavedHardwareWallets,
+  isRealHardwareCredentialId,
   pairFeitianK49,
+  prefetchHardwareVaultIds,
   sessionUnlocked,
   unlockWithFeitianK49,
   useDeviceAuth,
@@ -56,8 +58,10 @@ export function WelcomeScreen() {
     if (useWallet.getState().authenticated) {
       useWallet.setState({ authenticated: false });
     }
+    // Prefetch server hardware credential IDs now so tapping Create/Unlock invokes WebAuthn synchronously inside the tap gesture
+    void prefetchHardwareVaultIds();
     const key = getActiveHardwareKey();
-    if (key && !key.uvVerified) {
+    if (key && !key.uvVerified && isRealHardwareCredentialId(key.credentialId)) {
       setFingerprintPendingKey(key.credentialId);
     }
   }, []);
@@ -73,7 +77,7 @@ export function WelcomeScreen() {
   }, [authenticated, fingerprintPendingKey]);
 
   const needsFingerprintSetup = Boolean(
-    fingerprintPendingKey || (activeKey && !activeKey.uvVerified && role !== "admin"),
+    fingerprintPendingKey || (activeKey && !activeKey.uvVerified && isRealHardwareCredentialId(activeKey.credentialId)),
   );
   const canOpenWalletDirectly = Boolean(
     authenticated && (role === "admin" || (activeKey && activeKey.uvVerified && sessionUnlocked())),
