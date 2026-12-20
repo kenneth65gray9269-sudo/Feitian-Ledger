@@ -113,8 +113,10 @@ export async function writeLive(data: LiveWrite) {
       [now, data.sessionId, data.role, data.who, data.path, event.kind, event.label, data.device, "feitian"],
     );
   }
-  await sql.query("delete from activity_presence where at < $1", [now - 24 * 60 * 60 * 1000]);
-  await sql.query(`delete from activity_log where id in (select id from activity_log order by id desc offset 600)`);
+  await sql.query("delete from activity_presence where app_id = 'feitian' and at < $1", [now - 24 * 60 * 60 * 1000]);
+  await sql.query(
+    `delete from activity_log where app_id = 'feitian' and id in (select id from activity_log where app_id = 'feitian' order by id desc offset 600)`,
+  );
   return { ok: true as const };
 }
 
