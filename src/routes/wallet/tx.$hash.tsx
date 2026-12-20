@@ -293,7 +293,7 @@ function PlatformTxReceiptPage() {
   }
 
   return (
-    <WalletShell title="ON-CHAIN RECEIPT & BLOCKCHAIN EXPLORER">
+    <WalletShell title="ON-CHAIN RECEIPT & BLOCKCHAIN EXPLORER" chromeless>
       <div className="mx-auto w-full max-w-4xl space-y-5 px-4 py-6">
         {/* Top Navigation & Branded Explorer Header */}
         <div className="flex flex-wrap items-center justify-between gap-2">

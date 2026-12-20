@@ -29,6 +29,7 @@ export function TransactionDetailSheet({
   const activeKey = getActiveHardwareKey();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
+  const [explorerInitialAddress, setExplorerInitialAddress] = useState<string | undefined>(undefined);
   const [mutatingRbf, setMutatingRbf] = useState<"" | "speed_up" | "cancel">("");
 
   if (!tx) return null;
@@ -89,7 +90,15 @@ export function TransactionDetailSheet({
 
   return (
     <>
-      <ExplorerSheet tx={tx} open={explorerOpen} onOpenChange={setExplorerOpen} />
+      <ExplorerSheet
+        tx={tx}
+        initialAddress={explorerInitialAddress}
+        open={explorerOpen}
+        onOpenChange={(next) => {
+          setExplorerOpen(next);
+          if (!next) setExplorerInitialAddress(undefined);
+        }}
+      />
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-3xl border border-white/10 bg-[#181a20] p-0 text-white sm:max-w-md [&>button]:hidden">
           <div className="flex items-center justify-between px-5 pt-5 pb-2">
@@ -163,14 +172,26 @@ export function TransactionDetailSheet({
               {walletChainAddr ? (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-zinc-400">Vault address</span>
-                  <button
-                    type="button"
-                    onClick={() => void copyValue("myAddr", walletChainAddr)}
-                    className="inline-flex items-center gap-1 font-mono text-xs text-zinc-200 hover:text-white"
-                  >
-                    <span>{shortAddress(walletChainAddr, 8, 6)}</span>
-                    {copiedKey === "myAddr" ? <Check className="size-3.5 text-[#05d18c]" /> : <Copy className="size-3" />}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExplorerInitialAddress(walletChainAddr);
+                        setExplorerOpen(true);
+                      }}
+                      className="font-mono text-xs text-[#05d18c] underline decoration-[#05d18c]/40 underline-offset-4 hover:text-white"
+                      title="Inspect full historical ledger of this wallet address"
+                    >
+                      {shortAddress(walletChainAddr, 8, 6)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void copyValue("myAddr", walletChainAddr)}
+                      className="inline-flex items-center text-zinc-300 hover:text-white"
+                    >
+                      {copiedKey === "myAddr" ? <Check className="size-3.5 text-[#05d18c]" /> : <Copy className="size-3" />}
+                    </button>
+                  </div>
                 </div>
               ) : null}
 
@@ -212,16 +233,39 @@ export function TransactionDetailSheet({
                   <span className="shrink-0 text-zinc-400">
                     {tx.type === "receive" ? "Sender" : "Recipient"}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void copyValue("addr", counterparty)}
-                    className="max-w-[15rem] text-right font-mono text-xs leading-relaxed break-all text-white hover:text-[#5b57f5]"
-                  >
-                    {counterparty}
-                    {copiedKey === "addr" ? (
-                      <Check className="ms-1 inline size-3.5 text-[#05d18c]" />
-                    ) : null}
-                  </button>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExplorerInitialAddress(counterparty);
+                        setExplorerOpen(true);
+                      }}
+                      className="max-w-[15rem] text-right font-mono text-xs leading-relaxed break-all text-[#05d18c] underline decoration-[#05d18c]/40 underline-offset-4 hover:text-white"
+                      title="Click to inspect full historical ledger of this address"
+                    >
+                      {counterparty}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExplorerInitialAddress(counterparty);
+                          setExplorerOpen(true);
+                        }}
+                        className="rounded bg-[#05d18c]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
+                      >
+                        Inspect Address →
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyValue("addr", counterparty)}
+                        className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 hover:text-white"
+                      >
+                        {copiedKey === "addr" ? <Check className="size-3 text-[#05d18c]" /> : <Copy className="size-3" />}
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ) : null}
 

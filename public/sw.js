@@ -1,4 +1,4 @@
-const CACHE = "feitian-ledger-v7";
+const CACHE = "feitian-ledger-v17";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -28,27 +28,13 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-function isImmutableAsset(url) {
-  return (
-    url.pathname.startsWith("/assets/") ||
-    url.pathname.endsWith(".png") ||
-    url.pathname.endsWith(".svg") ||
-    url.pathname.endsWith(".woff2")
-  );
-}
-
 function isVolatile(url) {
-  if (isImmutableAsset(url)) return false;
   return (
     url.pathname.includes("serverFn") ||
     url.pathname.includes("_server") ||
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/src/") ||
     url.pathname.startsWith("/@") ||
-    url.pathname.endsWith(".js") ||
-    url.pathname.endsWith(".ts") ||
-    url.pathname.endsWith(".tsx") ||
-    url.pathname.endsWith(".css") ||
     url.pathname === "/" ||
     url.pathname.endsWith(".html")
   );
@@ -59,21 +45,6 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (isImmutableAsset(url)) {
-    event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        });
-      }),
-    );
-    return;
-  }
   if (isVolatile(url)) {
     event.respondWith(fetch(req));
     return;

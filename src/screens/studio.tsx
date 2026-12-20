@@ -765,13 +765,14 @@ export function StudioScreen() {
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#070b12]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div className="flex items-center gap-3">
-            <Link
-              to="/wallet"
+            <button
+              type="button"
+              onClick={() => handleOpenSelectedWalletInApp("/wallet")}
               className="inline-flex size-9 items-center justify-center rounded-xl border border-white/10 bg-[#0d1420] text-foreground hover:bg-white/10"
               title="Back to Wallet"
             >
               <ArrowLeft className="size-4" />
-            </Link>
+            </button>
             <LogoMark size={30} />
             <div>
               <div className="flex items-center gap-2">

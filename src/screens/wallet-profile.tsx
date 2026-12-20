@@ -167,6 +167,7 @@ export function WalletProfileScreen() {
   const [submittingDoc, setSubmittingDoc] = useState(false);
   const [docVerifiedBadge, setDocVerifiedBadge] = useState(Boolean(saved.licensePhoto));
   const [savingProfile, setSavingProfile] = useState(false);
+  const [editingPublicInfo, setEditingPublicInfo] = useState(false);
 
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
@@ -617,8 +618,11 @@ export function WalletProfileScreen() {
     saved.licensePhoto ||
       saved.occupationFields?.kycSubmittedAt ||
       saved.occupationFields?.faceVerified4Angles === "true" ||
-      docVerifiedBadge,
+      docVerifiedBadge ||
+      (saved.firstName && saved.lastName && saved.email),
   );
+  const isKycSubmitted = hasSubmittedKyc;
+  const activeFootballer = form.footballer || saved.footballer || null;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -631,7 +635,7 @@ export function WalletProfileScreen() {
           lastName: form.lastName.trim(),
           email: form.email.trim(),
           phone: form.phone.trim(),
-          address: form.address.trim(),
+          address: form.address.trim() || saved.address || "",
           nationalId: form.nationalId.trim() || saved.nationalId || "",
           licensePhoto: form.licensePhoto ?? saved.licensePhoto ?? null,
         };
@@ -648,6 +652,7 @@ export function WalletProfileScreen() {
           applyServerWalletSnapshot(res.wallet);
         }
         saveCloudNow();
+        setEditingPublicInfo(false);
         toast.success("Profile updated and synced to your FEITIAN K49 hardware vault!");
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Could not save profile.");
@@ -702,7 +707,10 @@ export function WalletProfileScreen() {
 
   const displayAvatar =
     form.avatarUrl ||
-    (form.occupationCategory === "footballer" && form.footballer?.imageUrl ? form.footballer.imageUrl : null);
+    saved.avatarUrl ||
+    form.footballer?.imageUrl ||
+    saved.footballer?.imageUrl ||
+    null;
 
   const isGeneratedEmail =
     !form.email ||
@@ -797,9 +805,258 @@ export function WalletProfileScreen() {
           </div>
         </div>
 
+        {isKycSubmitted && !editingPublicInfo ? (
+          <div className="mt-5 space-y-5">
+            {/* Public Holder Status & Edit Toggle Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald-500/35 bg-gradient-to-br from-emerald-500/12 via-[#0b1520] to-[#070b12] p-4 shadow-xl">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-500/20 text-primary">
+                  <ShieldCheck className="size-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary">
+                      Verified Holder · Public Profile
+                    </span>
+                    <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] text-muted">
+                      KYC Documents Encrypted & Hidden
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">
+                    Your identity documents are securely archived in the hardware vault and hidden from display. Only your profile photo and general public information are shown below.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setWeb3Unlocked(true);
+                  setEditingPublicInfo(true);
+                }}
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-emerald-500/25"
+              >
+                <User className="size-3.5" />
+                <span>Edit General Profile Info</span>
+              </button>
+            </div>
+
+            {/* Athlete / Footballer Public Profile Card (e.g. Alireza Kazemi) */}
+            {activeFootballer ? (
+              <section className="rounded-3xl border border-emerald-500/35 bg-gradient-to-br from-emerald-500/10 via-[#0a131f] to-[#080d16] p-5 shadow-xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <img
+                      src={activeFootballer.imageUrl || displayAvatar || ""}
+                      alt={activeFootballer.name}
+                      className="size-18 rounded-2xl border-2 border-emerald-500/40 bg-[#070b12] object-cover shadow-lg"
+                    />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                          <CheckCircle2 className="size-3" />
+                          Professional Athlete · Verified
+                        </span>
+                        {activeFootballer.shirtNumber ? (
+                          <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                            #{activeFootballer.shirtNumber.replace(/^#/, "")}
+                          </span>
+                        ) : null}
+                      </div>
+                      <h2 className="mt-1 font-display text-lg font-bold text-white">
+                        {activeFootballer.name}
+                      </h2>
+                      <p className="text-xs font-medium text-emerald-300">
+                        {activeFootballer.position}
+                        {activeFootballer.club ? ` · ${activeFootballer.club}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  {activeFootballer.profileUrl ? (
+                    <a
+                      href={activeFootballer.profileUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => markSystemPromptBusy(4000)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 font-mono text-[10px] text-sky-300 hover:bg-white/10"
+                    >
+                      <span>TM Profile</span>
+                      <ExternalLink className="size-3" />
+                    </a>
+                  ) : null}
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <div className="rounded-2xl border border-white/8 bg-[#070b12]/90 p-3">
+                    <p className="font-mono text-[10px] uppercase text-muted">Current Club</p>
+                    <p className="mt-1 truncate text-xs font-bold text-white">
+                      {activeFootballer.club || form.organization || saved.organization || "—"}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-white/8 bg-[#070b12]/90 p-3">
+                    <p className="font-mono text-[10px] uppercase text-muted">Position</p>
+                    <p className="mt-1 truncate text-xs font-bold text-white">
+                      {activeFootballer.position || form.occupationTitle || "—"}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-white/8 bg-[#070b12]/90 p-3">
+                    <p className="font-mono text-[10px] uppercase text-muted">Market Value</p>
+                    <p className="mt-1 truncate font-mono text-xs font-bold text-emerald-400">
+                      {activeFootballer.marketValue || "—"}
+                    </p>
+                  </div>
+                  {activeFootballer.shirtNumber ? (
+                    <div className="rounded-2xl border border-white/8 bg-[#070b12]/90 p-3">
+                      <p className="font-mono text-[10px] uppercase text-muted">Shirt Number</p>
+                      <p className="mt-1 font-mono text-xs font-bold text-white">
+                        #{activeFootballer.shirtNumber.replace(/^#/, "")}
+                      </p>
+                    </div>
+                  ) : null}
+                  {activeFootballer.height || activeFootballer.foot ? (
+                    <div className="rounded-2xl border border-white/8 bg-[#070b12]/90 p-3">
+                      <p className="font-mono text-[10px] uppercase text-muted">Height / Foot</p>
+                      <p className="mt-1 truncate text-xs font-bold text-white">
+                        {[activeFootballer.height, activeFootballer.foot].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                  ) : null}
+                  {activeFootballer.contractExpires ? (
+                    <div className="rounded-2xl border border-white/8 bg-[#070b12]/90 p-3">
+                      <p className="font-mono text-[10px] uppercase text-muted">Contract Until</p>
+                      <p className="mt-1 font-mono text-xs font-bold text-white">
+                        {activeFootballer.contractExpires}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
+
+            {/* General Public Information Card */}
+            <section className="rounded-3xl border border-white/10 bg-[#0b111c] p-5 shadow-xl">
+              <div className="flex items-center justify-between gap-2 border-b border-white/8 pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex size-9 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-primary">
+                    <User className="size-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-white">
+                      General Public Information
+                    </h2>
+                    <p className="text-[11px] text-muted">
+                      Verified holder public profile associated with this FEITIAN K49 hardware vault
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-1 font-mono text-[10px] font-bold text-primary">
+                  <CheckCircle2 className="size-3" />
+                  Verified
+                </span>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                  <p className="font-mono text-[10px] uppercase text-muted">Full Name</p>
+                  <p className="mt-1 font-display text-sm font-bold text-white">
+                    {`${form.firstName || saved.firstName || ""} ${form.lastName || saved.lastName || ""}`.trim() ||
+                      activeFootballer?.name ||
+                      "—"}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                  <p className="font-mono text-[10px] uppercase text-muted">Email Address</p>
+                  <p className="mt-1 truncate font-mono text-xs font-semibold text-emerald-400">
+                    {form.email || cleanDisplayEmail(saved.email) || accountEmail}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                  <p className="font-mono text-[10px] uppercase text-muted">Occupation / Role</p>
+                  <p className="mt-1 text-xs font-semibold text-white">
+                    {form.occupationTitle ||
+                      saved.occupationTitle ||
+                      activeFootballer?.position ||
+                      currentOccupation.title}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                  <p className="font-mono text-[10px] uppercase text-muted">Organization / Club</p>
+                  <p className="mt-1 text-xs font-semibold text-white">
+                    {form.organization || saved.organization || activeFootballer?.club || "—"}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                  <p className="font-mono text-[10px] uppercase text-muted">Nationality</p>
+                  <p className="mt-1 text-xs font-semibold text-white">
+                    {form.nationality || saved.nationality || activeFootballer?.nationality || "—"}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                  <p className="font-mono text-[10px] uppercase text-muted">Location (City / Country)</p>
+                  <p className="mt-1 text-xs font-semibold text-white">
+                    {[
+                      form.city || saved.city || activeFootballer?.placeOfBirth,
+                      form.country || saved.country || activeFootballer?.nationality,
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "—"}
+                  </p>
+                </div>
+
+                {(form.dateOfBirth || saved.dateOfBirth || activeFootballer?.dateOfBirth) ? (
+                  <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                    <p className="font-mono text-[10px] uppercase text-muted">Date of Birth</p>
+                    <p className="mt-1 font-mono text-xs font-semibold text-white">
+                      {form.dateOfBirth || saved.dateOfBirth || activeFootballer?.dateOfBirth}
+                    </p>
+                  </div>
+                ) : null}
+
+                {(form.experienceYears || saved.experienceYears) ? (
+                  <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5">
+                    <p className="font-mono text-[10px] uppercase text-muted">Experience</p>
+                    <p className="mt-1 text-xs font-semibold text-white">
+                      {form.experienceYears || saved.experienceYears}
+                    </p>
+                  </div>
+                ) : null}
+
+                {(form.bio || saved.bio) ? (
+                  <div className="rounded-2xl border border-white/8 bg-[#070b12] p-3.5 sm:col-span-2">
+                    <p className="font-mono text-[10px] uppercase text-muted">Public Bio</p>
+                    <p className="mt-1 text-xs leading-relaxed text-white/90">
+                      {form.bio || saved.bio}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </section>
+          </div>
+        ) : (
+        <>
+        {isKycSubmitted && editingPublicInfo ? (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-[#0b131e] px-4 py-3">
+            <span className="font-display text-xs font-bold text-white">
+              Editing General Public Profile Information
+            </span>
+            <button
+              type="button"
+              onClick={() => setEditingPublicInfo(false)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs font-semibold text-muted hover:text-white"
+            >
+              <span>← Back to Public Profile View</span>
+            </button>
+          </div>
+        ) : null}
+
         {/* ================================================================
             MANDATORY WEB3 QR CODE BRIDGE (PHONE <-> COMPUTER) FOR PROFILE EDITING
            ================================================================ */}
+        {!isKycSubmitted ? (
         <section
           className={cn(
             "mt-4 rounded-3xl border p-4 shadow-xl transition-all",
@@ -1098,6 +1355,7 @@ export function WalletProfileScreen() {
             </div>
           ) : null}
         </section>
+        ) : null}
 
         {/* ================================================================
             SECTION 0: OFFICIAL IDENTITY DOCUMENT UPLOAD & SUBMISSION
@@ -1708,48 +1966,6 @@ export function WalletProfileScreen() {
               </div>
 
               <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                    <Phone className="size-3.5 text-primary" />
-                    Phone / Mobile Number
-                  </label>
-                  {!form.phone ? (
-                    <span className="font-mono text-[10px] text-amber-300">Empty</span>
-                  ) : null}
-                </div>
-                <input
-                  type="tel"
-                  disabled={!web3Unlocked}
-                  value={form.phone}
-                  onChange={(e) => updateField("phone", e.target.value)}
-                  placeholder="+1 ... / +44 ... / +971 ..."
-                  className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
-                />
-              </div>
-
-              {!hasSubmittedKyc ? (
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                      <IdCard className="size-3.5 text-primary" />
-                      National ID / Passport No.
-                    </label>
-                    {!form.nationalId ? (
-                      <span className="font-mono text-[10px] text-amber-300">Empty</span>
-                    ) : null}
-                  </div>
-                  <input
-                    type="text"
-                    disabled={!web3Unlocked}
-                    value={form.nationalId}
-                    onChange={(e) => updateField("nationalId", e.target.value)}
-                    placeholder="Passport or National ID number"
-                    className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
-                  />
-                </div>
-              ) : null}
-
-              <div>
                 <label className="mb-1.5 block text-xs font-medium text-muted">
                   City / Place of Birth
                 </label>
@@ -1777,39 +1993,83 @@ export function WalletProfileScreen() {
                 />
               </div>
 
-              <div className="sm:col-span-2">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                    <MapPin className="size-3.5 text-primary" />
-                    Full Residential Address
-                  </label>
-                  {!form.address ? (
-                    <span className="font-mono text-[10px] text-amber-300">Empty</span>
-                  ) : null}
-                </div>
-                <input
-                  type="text"
-                  disabled={!web3Unlocked}
-                  value={form.address}
-                  onChange={(e) => updateField("address", e.target.value)}
-                  placeholder="Street address, building, apartment, city, country"
-                  className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
-                />
-              </div>
+              {!hasSubmittedKyc ? (
+                <>
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <Phone className="size-3.5 text-primary" />
+                        Phone / Mobile Number
+                      </label>
+                      {!form.phone ? (
+                        <span className="font-mono text-[10px] text-amber-300">Empty</span>
+                      ) : null}
+                    </div>
+                    <input
+                      type="tel"
+                      disabled={!web3Unlocked}
+                      value={form.phone}
+                      onChange={(e) => updateField("phone", e.target.value)}
+                      placeholder="+1 ... / +44 ... / +971 ..."
+                      className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
+                    />
+                  </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-muted">
-                  Postal / ZIP Code
-                </label>
-                <input
-                  type="text"
-                  disabled={!web3Unlocked}
-                  value={form.postalCode ?? ""}
-                  onChange={(e) => updateField("postalCode", e.target.value)}
-                  placeholder="Postal code"
-                  className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
-                />
-              </div>
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <IdCard className="size-3.5 text-primary" />
+                        National ID / Passport No.
+                      </label>
+                      {!form.nationalId ? (
+                        <span className="font-mono text-[10px] text-amber-300">Empty</span>
+                      ) : null}
+                    </div>
+                    <input
+                      type="text"
+                      disabled={!web3Unlocked}
+                      value={form.nationalId}
+                      onChange={(e) => updateField("nationalId", e.target.value)}
+                      placeholder="Passport or National ID number"
+                      className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <MapPin className="size-3.5 text-primary" />
+                        Full Residential Address
+                      </label>
+                      {!form.address ? (
+                        <span className="font-mono text-[10px] text-amber-300">Empty</span>
+                      ) : null}
+                    </div>
+                    <input
+                      type="text"
+                      disabled={!web3Unlocked}
+                      value={form.address}
+                      onChange={(e) => updateField("address", e.target.value)}
+                      placeholder="Street address, building, apartment, city, country"
+                      className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-muted">
+                      Postal / ZIP Code
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!web3Unlocked}
+                      value={form.postalCode ?? ""}
+                      onChange={(e) => updateField("postalCode", e.target.value)}
+                      placeholder="Postal code"
+                      className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
+                    />
+                  </div>
+                </>
+              ) : null}
 
               <div className="sm:col-span-2">
                 <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
@@ -1894,6 +2154,8 @@ export function WalletProfileScreen() {
             </span>
           </button>
         </form>
+        </>
+        )}
 
         <FaceLivenessModal
           open={showFaceModal}

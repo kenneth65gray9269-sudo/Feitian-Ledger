@@ -48,6 +48,11 @@ export function WelcomeScreen() {
 
   useEffect(() => {
     setMounted(true);
+    // Visiting / or /login immediately locks any previously unlocked session
+    clearSessionUnlock();
+    if (useWallet.getState().authenticated) {
+      useWallet.setState({ authenticated: false });
+    }
     const key = getActiveHardwareKey();
     if (key && !key.uvVerified) {
       setFingerprintPendingKey(key.credentialId);

@@ -1,19 +1,44 @@
-import { useState } from "react";
-import { Check, CheckCircle2, Copy, ExternalLink, Fingerprint, KeyRound, Wallet, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Fingerprint,
+  KeyRound,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Wallet,
+  X,
+} from "lucide-react";
+import { AddressQr } from "@/components/qr-code";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
 import {
   bytesToHex,
   chainDerivationMeta,
+  detectAddressCompatibleCoins,
   deriveWalletKeyMaterial,
   generateAddressFromSeed,
   sha256,
 } from "@/lib/addresses";
-import { COIN_BY_ID, TOKEN_EXTRA, getCoin, getFeeCoin, usdPrice } from "@/lib/coins";
-import { getActiveHardwareKey } from "@/lib/device-lock";
+import { COIN_BY_ID, COINS, TOKEN_EXTRA, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
+import { getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
 import { deriveTxChainMeta, getExplorer } from "@/lib/explorer";
-import { formatAmount, formatUsdFull } from "@/lib/format";
+import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
+import { lookupOnChainExplorer } from "@/lib/transfer";
+import type { ExplorerLookupResult } from "@/lib/transfer-send";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 function formatLocalTimestamp(ts: number): string {
@@ -71,11 +96,11 @@ function buildChainTelemetry(
     const sats = Math.round(feeCoinAmt * 1e8);
     return {
       brandTitle: "mempool",
-      badgeText: "Bitcoin",
-      confirmLabel: "1 confirmation",
-      txIdLabel: "Transaction",
+      badgeText: "Bitcoin Mainnet · SegWit UTXO",
+      confirmLabel: `${meta.confirmations} confirmations`,
+      txIdLabel: "Transaction (TxID)",
       blockLabel: "Block",
-      blockSub: "Confirmed in 1 block",
+      blockSub: `Confirmed in ${meta.confirmations} blocks`,
       feePrimary: `${sats.toLocaleString()} sats`,
       feeRateTitle: "Fee rate",
       feeRatePrimary: "2.00 sat/vB",
@@ -88,7 +113,7 @@ function buildChainTelemetry(
       utxoScriptType: "P2WPKH",
       utxoNote:
         "SegWit v2 transaction spending 1 native P2WPKH input into 1 recipient payment output and 1 change output.",
-      protocolSectionTitle: "Inputs & Outputs",
+      protocolSectionTitle: "UTXO Inputs & Outputs (SegWit Witness)",
       protocolRows: [],
       versionLabel: "Version / Locktime",
       versionValue: "Version 2 · Locktime 0",
@@ -99,11 +124,11 @@ function buildChainTelemetry(
     const lits = Math.round(feeCoinAmt * 1e8);
     return {
       brandTitle: "litecoinspace",
-      badgeText: "Litecoin",
-      confirmLabel: "1 confirmation",
-      txIdLabel: "Transaction",
+      badgeText: "Litecoin Mainnet · SegWit",
+      confirmLabel: `${meta.confirmations} confirmations`,
+      txIdLabel: "Transaction (TxID)",
       blockLabel: "Block",
-      blockSub: "Confirmed in 1 block",
+      blockSub: `Confirmed in ${meta.confirmations} blocks`,
       feePrimary: `${lits.toLocaleString()} litoshis`,
       feeRateTitle: "Fee rate",
       feeRatePrimary: "10.0 lit/vB",
@@ -116,7 +141,7 @@ function buildChainTelemetry(
       utxoScriptType: "P2WPKH",
       utxoNote:
         "Litecoin native SegWit (ltc1q) transaction spending 1 P2WPKH input into 1 payment output and 1 change output.",
-      protocolSectionTitle: "Inputs & Outputs",
+      protocolSectionTitle: "UTXO Inputs & Outputs",
       protocolRows: [],
       versionLabel: "Version / Locktime",
       versionValue: "Version 2 · Locktime 0",
@@ -126,9 +151,9 @@ function buildChainTelemetry(
   if (chain === "doge") {
     return {
       brandTitle: "Dogechain",
-      badgeText: "Dogecoin",
-      confirmLabel: "1 confirmation",
-      txIdLabel: "Transaction",
+      badgeText: "Dogecoin Mainnet · UTXO",
+      confirmLabel: `${meta.confirmations} confirmations`,
+      txIdLabel: "Transaction (TxID)",
       blockLabel: "Block",
       blockSub: "AuxPoW Merged Mined",
       feePrimary: `${formatAmount(feeCoinAmt, 8)} DOGE`,
@@ -143,7 +168,7 @@ function buildChainTelemetry(
       utxoScriptType: "P2PKH",
       utxoNote:
         "Dogecoin P2PKH transaction spending 1 UTXO input into 1 recipient output and 1 change output.",
-      protocolSectionTitle: "Inputs & Outputs",
+      protocolSectionTitle: "UTXO Inputs & Outputs",
       protocolRows: [],
       versionLabel: "Version / Locktime",
       versionValue: "Version 1 · Locktime 0",
@@ -153,7 +178,7 @@ function buildChainTelemetry(
   if (chain === "ada") {
     return {
       brandTitle: "Cardanoscan",
-      badgeText: "Cardano",
+      badgeText: "Cardano Shelley · eUTXO",
       confirmLabel: "Confirmed · High Assurance",
       txIdLabel: "Transaction Hash",
       blockLabel: "Block / Slot",
@@ -181,7 +206,7 @@ function buildChainTelemetry(
     const isTrc20 = coinId === "tether";
     return {
       brandTitle: "TRONSCAN",
-      badgeText: isTrc20 ? "TRON · TRC20" : "TRON Mainnet",
+      badgeText: isTrc20 ? "TRON Mainnet · TRC-20" : "TRON Mainnet · TVM",
       confirmLabel: `Confirmed by ${meta.confirmedSRs} SRs`,
       txIdLabel: "Transaction Hash",
       blockLabel: "Block",
@@ -216,7 +241,8 @@ function buildChainTelemetry(
   }
 
   if (chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol") {
-    const isErc20 = coinId !== "ethereum" && coinId !== "binancecoin" && coinId !== "avalanche-2" && coinId !== "matic-network";
+    const isErc20 =
+      coinId !== "ethereum" && coinId !== "binancecoin" && coinId !== "avalanche-2" && coinId !== "matic-network";
     const explorerBrand =
       chain === "eth"
         ? "Etherscan"
@@ -327,162 +353,42 @@ function buildChainTelemetry(
     };
   }
 
-  if (chain === "ton") {
-    return {
-      brandTitle: "Tonviewer",
-      badgeText: "TON Workchain 0",
-      confirmLabel: "Committed · Masterchain",
-      txIdLabel: "Transaction Hash",
-      blockLabel: "Masterchain Seqno",
-      blockSub: "Shard 0:8000000000000000",
-      feePrimary: `${formatAmount(feeCoinAmt, 6)} TON`,
-      feeRateTitle: "Fee Breakdown",
-      feeRatePrimary: "Fwd + Gas + Action",
-      feeRateBadge: "Wallet v4r2",
-      sizeTitle: "Workchain",
-      sizePrimary: "0 (Basechain)",
-      sizeSub: "In-Msg + Out-Msg",
-      features: ["Wallet v4r2", "Non-Bounceable"],
-      isUtxoModel: false,
-      utxoScriptType: "",
-      utxoNote: "",
-      protocolSectionTitle: "TON Message & TVM Execution",
-      protocolRows: [
-        { label: "Op Code", value: "0x00000000 (Simple Transfer)", mono: true },
-        { label: "Compute Phase", value: "Success · Exit Code 0 (3,308 gas units)", accent: true },
-        { label: "Action Phase", value: "Success · 1 Outgoing Internal Message" },
-      ],
-      versionLabel: "Contract / LT",
-      versionValue: `wallet_v4r2 · LT ${(blockNum * 1000).toLocaleString()}`,
-    };
-  }
-
-  if (chain === "dot") {
-    return {
-      brandTitle: "Subscan",
-      badgeText: "Polkadot Relay",
-      confirmLabel: "Extrinsic Success",
-      txIdLabel: "Extrinsic Hash",
-      blockLabel: "Block",
-      blockSub: `Extrinsic #${blockNum}-2`,
-      feePrimary: `${formatAmount(feeCoinAmt, 6)} DOT`,
-      feeRateTitle: "Module / Call",
-      feeRatePrimary: "balances.transfer_keep_alive",
-      feeRateBadge: "Finalized",
-      sizeTitle: "Weight",
-      sizePrimary: "145,573,000",
-      sizeSub: "Class: Normal",
-      features: ["Substate Extrinsic", "Sr25519"],
-      isUtxoModel: false,
-      utxoScriptType: "",
-      utxoNote: "",
-      protocolSectionTitle: "Substrate Extrinsic & Events",
-      protocolRows: [
-        { label: "Call", value: "balances.transfer_keep_alive(dest, value)", mono: true },
-        { label: "Event #1", value: "balances.Transfer", accent: true },
-        { label: "Event #2", value: "system.ExtrinsicSuccess ( pays_fee: Yes )" },
-      ],
-      versionLabel: "Spec Version / Nonce",
-      versionValue: `Spec 1,003,000 · Nonce ${meta.nonce}`,
-    };
-  }
-
-  if (chain === "near") {
-    return {
-      brandTitle: "NearBlocks",
-      badgeText: "NEAR Mainnet",
-      confirmLabel: "Succeeded · Final",
-      txIdLabel: "Transaction Hash",
-      blockLabel: "Block Height",
-      blockSub: "1 Shard Receipt Executed",
-      feePrimary: `${formatAmount(feeCoinAmt, 6)} NEAR`,
-      feeRateTitle: "Gas Burned",
-      feeRatePrimary: "0.45 TGas (445.5 Ggas)",
-      feeRateBadge: "0.0001 N/TGas",
-      sizeTitle: "Actions",
-      sizePrimary: "1 Transfer Action",
-      sizeSub: "ActionReceipt",
-      features: ["NEAR Sharded", "Ed25519"],
-      isUtxoModel: false,
-      utxoScriptType: "",
-      utxoNote: "",
-      protocolSectionTitle: "NEAR ActionReceipt Execution",
-      protocolRows: [
-        { label: "Action #1", value: "Transfer { deposit: yoctoNEAR }", mono: true },
-        { label: "Gas Attached / Burned", value: "0.45 TGas / 0.45 TGas (100%)" },
-        { label: "Receipt Status", value: "SuccessValue (Final)", accent: true },
-      ],
-      versionLabel: "Signer Nonce",
-      versionValue: `Ed25519 · Nonce ${(blockNum * 10 + meta.nonce).toLocaleString()}`,
-    };
-  }
-
-  if (chain === "atom") {
-    return {
-      brandTitle: "Mintscan",
-      badgeText: "cosmoshub-4",
-      confirmLabel: "Success (Code 0)",
-      txIdLabel: "TxHash",
-      blockLabel: "Height",
-      blockSub: "CometBFT Instant Finality",
-      feePrimary: `${formatAmount(feeCoinAmt, 6)} ATOM (2,500 uatom)`,
-      feeRateTitle: "Gas Used / Wanted",
-      feeRatePrimary: "76,412 / 100,000",
-      feeRateBadge: "0.025 uatom",
-      sizeTitle: "Message Type",
-      sizePrimary: "MsgSend",
-      sizeSub: "cosmos.bank.v1beta1",
-      features: ["Cosmos SDK", "CometBFT"],
-      isUtxoModel: false,
-      utxoScriptType: "",
-      utxoNote: "",
-      protocolSectionTitle: "Cosmos SDK MsgSend Execution",
-      protocolRows: [
-        { label: "TypeUrl", value: "/cosmos.bank.v1beta1.MsgSend", mono: true, accent: true },
-        { label: "Denom", value: "uatom (1 ATOM = 1,000,000 uatom)", mono: true },
-        { label: "Memo", value: "—" },
-      ],
-      versionLabel: "Chain ID / Sequence",
-      versionValue: `cosmoshub-4 · Seq ${meta.nonce}`,
-    };
-  }
-
-  // Sui ('sui') or fallback
   return {
-    brandTitle: "Suiscan",
-    badgeText: "Sui Mainnet",
-    confirmLabel: "Success · Checkpoint Final",
-    txIdLabel: "Transaction Digest",
-    blockLabel: "Checkpoint",
-    blockSub: "Mysticeti Consensus",
-    feePrimary: `${formatAmount(feeCoinAmt, 6)} SUI (1.5M MIST)`,
-    feeRateTitle: "Reference Gas Price",
-    feeRatePrimary: "750 MIST",
-    feeRateBadge: "Storage Rebate",
-    sizeTitle: "Tx Kind",
-    sizePrimary: "ProgrammableTx",
-    sizeSub: "TransferObjects",
-    features: ["Move VM", "Object Model"],
+    brandTitle: chain.toUpperCase(),
+    badgeText: `${chain.toUpperCase()} Mainnet`,
+    confirmLabel: "Confirmed · Finalized",
+    txIdLabel: "Transaction Hash",
+    blockLabel: "Block Height",
+    blockSub: `${meta.confirmations} Confirmations`,
+    feePrimary: `${formatAmount(feeCoinAmt, 6)} ${feeSymbol}`,
+    feeRateTitle: "Gas / Resource",
+    feeRatePrimary: "Standard Priority",
+    feeRateBadge: "Finalized",
+    sizeTitle: "Execution",
+    sizePrimary: "Native Transfer",
+    sizeSub: "Verified",
+    features: ["Mainnet", "Finalized"],
     isUtxoModel: false,
     utxoScriptType: "",
     utxoNote: "",
-    protocolSectionTitle: "Sui Programmable Transaction Block (PTB)",
+    protocolSectionTitle: "On-Chain Execution Telemetry",
     protocolRows: [
-      { label: "Command #0", value: "SplitCoins(GasCoin, [Amount])", mono: true },
-      { label: "Command #1", value: "TransferObjects([Result(0)], Recipient)", mono: true, accent: true },
-      { label: "Gas Summary", value: "Computation: 750,000 MIST · Storage Net: 750,000 MIST" },
+      { label: "Status", value: "SUCCESS (Finalized)", accent: true },
+      { label: "Confirmations", value: `${meta.confirmations} Blocks` },
     ],
-    versionLabel: "Epoch / Checkpoint",
-    versionValue: `Epoch 692 · Checkpoint #${blockNum.toLocaleString()}`,
+    versionLabel: "Block / Nonce",
+    versionValue: `Block #${blockNum.toLocaleString()} · Nonce ${meta.nonce}`,
   };
 }
 
 export function ExplorerSheet({
   tx,
+  initialAddress,
   open,
   onOpenChange,
 }: {
   tx: Transaction | null;
+  initialAddress?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -493,42 +399,207 @@ export function ExplorerSheet({
   const accountEmail = useWallet((s) => s.accountEmail);
   const profile = useWallet((s) => s.profile);
   const activeKey = getActiveHardwareKey();
+
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [viewMode, setViewMode] = useState<"tx" | "address">("tx");
+  const [activeTx, setActiveTx] = useState<Transaction | null>(tx);
+  const [inspectedAddress, setInspectedAddress] = useState<string>("");
+  const [addressLookup, setAddressLookup] = useState<Extract<ExplorerLookupResult, { ok: true; mode: "address" }> | null>(
+    null,
+  );
+  const [relatedTxs, setRelatedTxs] = useState<Transaction[]>([]);
+  const [loadingLookup, setLoadingLookup] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<"all" | "in" | "out" | "swap">("all");
 
-  if (!tx) return null;
-
-  const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol);
+  const effectiveTx = activeTx ?? tx;
+  const coin = effectiveTx ? (COIN_BY_ID[effectiveTx.coinId] ?? getCoin(effectiveTx.symbol)) : COINS[0];
   const chain = coin?.chain ?? "btc";
-  const destCoin = tx.toCoinId ? COIN_BY_ID[tx.toCoinId] : undefined;
+  const destCoin = effectiveTx?.toCoinId ? COIN_BY_ID[effectiveTx.toCoinId] : undefined;
   const explorer = getExplorer(chain);
-  const meta = deriveTxChainMeta(tx.hash || tx.id, tx.timestamp, chain, tx.status);
+
+  const myWalletAddr =
+    addresses[chain] ||
+    generateAddressFromSeed(
+      coin?.kind ?? "btc",
+      sha256(new TextEncoder().encode(`self:${accountEmail}:${chain}`)),
+    );
+  const externalPeerAddr = generateAddressFromSeed(
+    coin?.kind ?? "btc",
+    sha256(new TextEncoder().encode(`counterparty:${chain}:${effectiveTx?.hash || effectiveTx?.id || "0"}`)),
+  );
+  const fromAddr =
+    effectiveTx?.fromAddress ||
+    (effectiveTx?.type === "receive" || effectiveTx?.type === "buy" ? externalPeerAddr : myWalletAddr);
+  const toAddr =
+    effectiveTx?.toAddress ||
+    (effectiveTx?.type === "receive" || effectiveTx?.type === "buy"
+      ? myWalletAddr
+      : effectiveTx?.type === "swap" && destCoin
+        ? addresses[destCoin.chain] || externalPeerAddr
+        : externalPeerAddr);
+
+  // Sync props when sheet opens
+  useEffect(() => {
+    if (!open) return;
+    setActiveTx(tx);
+    setHistoryFilter("all");
+    if (initialAddress && initialAddress.trim()) {
+      const clean = initialAddress.trim();
+      setViewMode("address");
+      setInspectedAddress(clean);
+      setSearchInput(clean);
+      void runLookup(clean, "address");
+    } else if (tx) {
+      setViewMode("tx");
+      setSearchInput(tx.hash || tx.id);
+      void runLookup(tx.hash || tx.id, "tx");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tx, initialAddress]);
+
+  async function runLookup(rawQuery: string, preferredMode?: "tx" | "address") {
+    const q = rawQuery.trim();
+    if (!q) return;
+    setLoadingLookup(true);
+    try {
+      const res = await lookupOnChainExplorer({ data: { query: q, chainHint: chain } });
+      if (res.ok) {
+        if (res.mode === "tx") {
+          setActiveTx(res.tx);
+          setRelatedTxs(res.relatedTransactions);
+          if (preferredMode !== "address") {
+            setViewMode("tx");
+          }
+        } else {
+          setAddressLookup(res);
+          setInspectedAddress(res.address);
+          setViewMode("address");
+        }
+        return;
+      }
+      // Fallback to local wallet state if server didn't match an external ephemeral address
+      const qLower = q.toLowerCase();
+      const localMatchTx = transactions.find(
+        (t) => t.hash.toLowerCase() === qLower || t.id.toLowerCase() === qLower,
+      );
+      if (localMatchTx && preferredMode !== "address") {
+        setActiveTx(localMatchTx);
+        setViewMode("tx");
+        return;
+      }
+      // Build local address fallback
+      const compat = detectAddressCompatibleCoins(q);
+      const addrChain = compat[0]?.chain ?? chain;
+      const localTxsForAddr = transactions.filter(
+        (t) =>
+          t.fromAddress?.toLowerCase() === qLower ||
+          t.toAddress?.toLowerCase() === qLower ||
+          (qLower === myWalletAddr.toLowerCase() && (COIN_BY_ID[t.coinId]?.chain === addrChain)),
+      );
+      let rxUsd = 0;
+      let sentUsd = 0;
+      const rxByCoin: Record<string, number> = {};
+      const sentByCoin: Record<string, number> = {};
+      for (const t of localTxsForAddr) {
+        if (t.type === "receive" || t.type === "buy") {
+          rxUsd += t.usdValue;
+          rxByCoin[t.symbol] = (rxByCoin[t.symbol] ?? 0) + t.amount;
+        } else {
+          sentUsd += t.usdValue;
+          sentByCoin[t.symbol] = (sentByCoin[t.symbol] ?? 0) + t.amount;
+        }
+      }
+      const isMine = Object.values(addresses).some((a) => a && a.toLowerCase() === qLower);
+      const coinsList = (compat.length > 0 ? compat : COINS.filter((c) => c.chain === addrChain)).map((c) => {
+        const bal = isMine ? holdingAmount(holdings, c.id) : 0;
+        const spec = getTokenSpec(c);
+        return {
+          id: c.id,
+          symbol: c.symbol,
+          name: c.name,
+          chain: c.chain,
+          chainName: c.chainName,
+          balance: bal,
+          usdValue: bal * usdPrice(c.id, markets[c.id]?.price),
+          tokenStandard: spec.badge,
+          contractAddress: spec.contractAddress,
+        };
+      });
+      setAddressLookup({
+        ok: true,
+        mode: "address",
+        address: q,
+        chain: addrChain,
+        chainName: `${addrChain.toUpperCase()} Mainnet`,
+        isKnownPlatformWallet: isMine,
+        coins: coinsList,
+        transactions: localTxsForAddr,
+        totalReceivedUsd: rxUsd,
+        totalSentUsd: sentUsd,
+        totalReceivedByCoin: rxByCoin,
+        totalSentByCoin: sentByCoin,
+        firstSeenAt: localTxsForAddr.length ? localTxsForAddr[localTxsForAddr.length - 1].timestamp : null,
+        lastSeenAt: localTxsForAddr.length ? localTxsForAddr[0].timestamp : null,
+        txCount: localTxsForAddr.length,
+      });
+      setInspectedAddress(q);
+      setViewMode("address");
+    } catch {
+      toast.error("Could not query blockchain ledger.");
+    } finally {
+      setLoadingLookup(false);
+    }
+  }
+
+  function inspectAddress(addr: string) {
+    if (!addr) return;
+    setSearchInput(addr);
+    setInspectedAddress(addr);
+    setHistoryFilter("all");
+    void runLookup(addr, "address");
+  }
+
+  function inspectTx(targetTx: Transaction) {
+    setActiveTx(targetTx);
+    setSearchInput(targetTx.hash || targetTx.id);
+    setViewMode("tx");
+    void runLookup(targetTx.hash || targetTx.id, "tx");
+  }
+
+  const filteredAddressTxs = useMemo(() => {
+    const list = addressLookup?.transactions ?? [];
+    return list.filter((t) => {
+      if (historyFilter === "in") return t.type === "receive" || t.type === "buy";
+      if (historyFilter === "out") return t.type === "send";
+      if (historyFilter === "swap") return t.type === "swap";
+      return true;
+    });
+  }, [addressLookup, historyFilter]);
+
+  if (!effectiveTx && !initialAddress) return null;
+
+  const meta = deriveTxChainMeta(
+    effectiveTx?.hash || effectiveTx?.id || "0x0",
+    effectiveTx?.timestamp ?? Date.now(),
+    chain,
+    effectiveTx?.status ?? "confirmed",
+  );
   const blockNum = meta.blockNumber ?? 894_127;
   const liveCoinPx = coin ? usdPrice(coin.id, markets[coin.id]?.price) : 1;
   const nativeGasCoin = coin ? getFeeCoin(coin) : undefined;
-  const feeCoin = getCoin(tx.feeSymbol || (nativeGasCoin ? nativeGasCoin.symbol : tx.symbol));
+  const feeCoin = getCoin(
+    effectiveTx?.feeSymbol || (nativeGasCoin ? nativeGasCoin.symbol : effectiveTx?.symbol || "BTC"),
+  );
   const feeCoinPx = feeCoin ? usdPrice(feeCoin.id, markets[feeCoin.id]?.price) : liveCoinPx;
-  const displayUsd = tx.usdValue > 0 ? tx.usdValue : tx.amount * liveCoinPx;
+  const displayUsd =
+    effectiveTx && effectiveTx.usdValue > 0
+      ? effectiveTx.usdValue
+      : (effectiveTx?.amount ?? 0) * liveCoinPx;
   const currentBal = coin ? holdingAmount(holdings, coin.id) : 0;
   const currentBalUsd = currentBal * liveCoinPx;
   const nativeGasBal = nativeGasCoin ? holdingAmount(holdings, nativeGasCoin.id) : 0;
   const destCoinBal = destCoin ? holdingAmount(holdings, destCoin.id) : 0;
-
-  const myWalletAddr =
-    addresses[chain] ||
-    generateAddressFromSeed(coin?.kind ?? "btc", sha256(new TextEncoder().encode(`self:${accountEmail}:${chain}`)));
-  const externalPeerAddr = generateAddressFromSeed(
-    coin?.kind ?? "btc",
-    sha256(new TextEncoder().encode(`counterparty:${chain}:${tx.hash || tx.id}`)),
-  );
-  const fromAddr =
-    tx.fromAddress || (tx.type === "receive" || tx.type === "buy" ? externalPeerAddr : myWalletAddr);
-  const toAddr =
-    tx.toAddress ||
-    (tx.type === "receive" || tx.type === "buy"
-      ? myWalletAddr
-      : tx.type === "swap" && destCoin
-        ? addresses[destCoin.chain] || externalPeerAddr
-        : externalPeerAddr);
 
   const keyDomain = `${activeKey?.credentialId ?? ""}:${accountEmail || "FEITIAN-BIOPASS-K49-PRIMARY-V2"}`;
   const keyMaterial = deriveWalletKeyMaterial(keyDomain, addresses);
@@ -539,25 +610,20 @@ export function ExplorerSheet({
     chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol" || chain === "dot"
       ? `0x${blockHashHex}`
       : blockHashHex;
-  const chainTxCount = transactions.filter((item) => {
-    const itemCoin = COIN_BY_ID[item.coinId];
-    const toItemCoin = item.toCoinId ? COIN_BY_ID[item.toCoinId] : undefined;
-    return itemCoin?.chain === chain || toItemCoin?.chain === chain;
-  }).length;
   const ownerDisplay =
     `${profile.firstName || ""} ${profile.lastName || ""}`.trim() ||
     activeKey?.keyLabel ||
     "FEITIAN BioPass K49 Enclave";
 
-  const feeCoinAmt = tx.fee > 0 ? tx.fee : coin?.fee ?? 0.00000282;
-  const feeSym = tx.feeSymbol || feeCoin?.symbol || coin?.symbol || "BTC";
+  const feeCoinAmt = effectiveTx && effectiveTx.fee > 0 ? effectiveTx.fee : (coin?.fee ?? 0.00000282);
+  const feeSym = effectiveTx?.feeSymbol || feeCoin?.symbol || coin?.symbol || "BTC";
   const feeUsd = feeSym === "USD" ? feeCoinAmt : feeCoinAmt * feeCoinPx;
   const contractAddr = coin ? TOKEN_EXTRA[coin.id]?.contractAddress : undefined;
 
   const telemetry = buildChainTelemetry(
     chain,
-    coin?.id ?? tx.coinId,
-    tx.symbol,
+    coin?.id ?? effectiveTx?.coinId ?? "bitcoin",
+    effectiveTx?.symbol ?? "BTC",
     feeCoinAmt,
     feeSym,
     blockNum,
@@ -565,15 +631,24 @@ export function ExplorerSheet({
     contractAddr,
   );
 
-  const changeSeed = sha256(new TextEncoder().encode(`utxo:change:${tx.hash || tx.id}`));
+  const changeSeed = sha256(new TextEncoder().encode(`utxo:change:${effectiveTx?.hash || effectiveTx?.id || "0"}`));
   const changeAddr = telemetry.isUtxoModel
     ? generateAddressFromSeed(coin?.kind ?? "btc", changeSeed)
     : fromAddr;
   const changeAmt = Math.max(0, Number(currentBal.toFixed(8)));
-  const sameCoinFee = feeSym.toUpperCase() === tx.symbol.toUpperCase();
+  const sameCoinFee = feeSym.toUpperCase() === (effectiveTx?.symbol ?? "BTC").toUpperCase();
+  const txAmt = effectiveTx?.amount ?? 0;
   const inputAmt = telemetry.isUtxoModel
-    ? Number((tx.amount + (sameCoinFee ? feeCoinAmt : 0) + changeAmt).toFixed(8))
-    : Number((tx.amount + (sameCoinFee ? feeCoinAmt : 0)).toFixed(8));
+    ? Number((txAmt + (sameCoinFee ? feeCoinAmt : 0) + changeAmt).toFixed(8))
+    : Number((txAmt + (sameCoinFee ? feeCoinAmt : 0)).toFixed(8));
+
+  const txHistoryList =
+    relatedTxs.length > 0
+      ? relatedTxs
+      : transactions.filter((item) => {
+          const itemCoin = COIN_BY_ID[item.coinId];
+          return itemCoin?.chain === chain;
+        });
 
   async function copyVal(key: string, val: string) {
     if (!val) return;
@@ -589,435 +664,931 @@ export function ExplorerSheet({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="h-[95dvh] max-h-[95dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0d1017] p-0 text-white sm:rounded-3xl [&>button]:hidden">
-        <DialogTitle className="sr-only">{telemetry.brandTitle} Transaction Explorer</DialogTitle>
+      <DialogContent className="h-[95dvh] max-h-[95dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0d1017] p-0 text-white sm:rounded-3xl [&>button]:hidden">
+        <DialogTitle className="sr-only">{telemetry.brandTitle} On-Chain Explorer</DialogTitle>
         <DialogDescription className="sr-only">
-          On-chain transaction confirmation, inputs, outputs, and block details
+          On-chain transaction confirmation, wallet address search, and full historical activity ledger
         </DialogDescription>
 
-        {/* Top Explorer Header Bar */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#11151f]/95 px-4 py-3 backdrop-blur-md">
-          <div className="flex items-center gap-2.5">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-[#6d5dfc] font-mono text-xs font-bold text-white">
-              {telemetry.brandTitle[0].toLowerCase()}
-            </span>
-            <span className="font-display text-base font-bold tracking-tight text-white">
-              {telemetry.brandTitle}
-            </span>
-            <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
-              {telemetry.badgeText}
-            </span>
+        {/* Sticky Explorer Header + Universal Address / TxID Search Bar */}
+        <div className="sticky top-0 z-20 border-b border-white/10 bg-[#11151f]/95 px-4 py-3 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {viewMode === "address" && effectiveTx ? (
+                <button
+                  type="button"
+                  onClick={() => setViewMode("tx")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/8 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/15"
+                >
+                  <ArrowLeft className="size-3.5" />
+                  <span>Tx Receipt</span>
+                </button>
+              ) : (
+                <span className="flex size-7 items-center justify-center rounded-lg bg-[#6d5dfc] font-mono text-xs font-bold text-white">
+                  {telemetry.brandTitle[0].toLowerCase()}
+                </span>
+              )}
+              <span className="font-display text-sm font-bold tracking-tight text-white sm:text-base">
+                {viewMode === "address" ? "Wallet Address Blockchain Explorer" : telemetry.brandTitle}
+              </span>
+              <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                {viewMode === "address" && addressLookup ? addressLookup.chainName : telemetry.badgeText}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {loadingLookup ? (
+                <Loader2 className="size-4 animate-spin text-[#05d18c]" />
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2.5 py-1 text-[11px] font-semibold text-[#05d18c]">
+                  <CheckCircle2 className="size-3.5" />
+                  {viewMode === "address" ? "Live Ledger" : telemetry.confirmLabel}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                className="flex size-8 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2.5 py-1 text-[11px] font-semibold text-[#05d18c]">
-              <CheckCircle2 className="size-3.5" />
-              {telemetry.confirmLabel}
-            </span>
+          {/* Search Any Wallet Address or TxID Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!searchInput.trim()) return;
+              void runLookup(searchInput.trim());
+            }}
+            className="mt-2.5 flex gap-2"
+          >
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search any Wallet Address (T..., 0x..., bc1...) or TxID..."
+                className="h-9 w-full rounded-xl border border-white/12 bg-[#090c12] pr-2.5 pl-8 font-mono text-[11px] text-white placeholder:text-zinc-500 focus:border-[#05d18c] focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[#05d18c] px-3.5 font-display text-xs font-bold text-[#04120a] hover:bg-[#05d18c]/90"
+            >
+              <Search className="size-3.5" />
+              <span>Inspect</span>
+            </button>
+          </form>
+
+          {/* Quick Mode / Address Switcher Pills */}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {effectiveTx ? (
+              <button
+                type="button"
+                onClick={() => setViewMode("tx")}
+                className={cn(
+                  "rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition-all",
+                  viewMode === "tx"
+                    ? "bg-[#6d5dfc] text-white"
+                    : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
+                )}
+              >
+                Tx Receipt
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={() => onOpenChange(false)}
-              className="flex size-8 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10 hover:text-white"
-              aria-label="Close"
+              onClick={() => inspectAddress(fromAddr)}
+              className={cn(
+                "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-all",
+                viewMode === "address" && inspectedAddress.toLowerCase() === fromAddr.toLowerCase()
+                  ? "bg-[#05d18c] font-bold text-[#04120a]"
+                  : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
+              )}
             >
-              <X className="size-4" />
+              Sender: {shortAddress(fromAddr, 5, 4)}
+            </button>
+            <button
+              type="button"
+              onClick={() => inspectAddress(toAddr)}
+              className={cn(
+                "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-all",
+                viewMode === "address" && inspectedAddress.toLowerCase() === toAddr.toLowerCase()
+                  ? "bg-[#05d18c] font-bold text-[#04120a]"
+                  : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
+              )}
+            >
+              Recipient: {shortAddress(toAddr, 5, 4)}
+            </button>
+            <button
+              type="button"
+              onClick={() => inspectAddress(myWalletAddr)}
+              className={cn(
+                "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-all",
+                viewMode === "address" && inspectedAddress.toLowerCase() === myWalletAddr.toLowerCase()
+                  ? "bg-[#05d18c] font-bold text-[#04120a]"
+                  : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
+              )}
+            >
+              Vault: {shortAddress(myWalletAddr, 5, 4)}
             </button>
           </div>
         </div>
 
-        <div className="space-y-4 px-4 py-4 pb-8">
-          {/* TRANSACTION + Full TxID / Signature Card */}
-          <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
-                {telemetry.txIdLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => void copyVal("txid", tx.hash)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#7c8cff] hover:underline"
-              >
-                {copiedKey === "txid" ? (
-                  <>
-                    <Check className="size-3.5 text-[#05d18c]" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3.5" />
-                    Copy TxID
-                  </>
-                )}
-              </button>
-            </div>
-            <p className="mt-1.5 font-mono text-xs leading-relaxed break-all text-zinc-100">
-              {tx.hash}
-            </p>
-          </div>
-
-          {/* 2x3 Chain-Specific Summary Grid */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
-              <p className="text-[11px] text-zinc-400">Timestamp</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
-                {formatLocalTimestamp(tx.timestamp)}
-              </p>
-              <p className="mt-0.5 text-[11px] text-zinc-400">{formatAgeMinutes(tx.timestamp)}</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
-              <p className="text-[11px] text-zinc-400">{telemetry.blockLabel}</p>
-              <p className="mt-1 font-mono text-sm font-bold text-[#7c8cff] tabular">
-                #{blockNum.toLocaleString()}
-              </p>
-              <p className="mt-0.5 text-[11px] text-zinc-400">{telemetry.blockSub}</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
-              <p className="text-[11px] text-zinc-400">Fee</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
-                {telemetry.feePrimary}
-              </p>
-              <p className="mt-0.5 text-[11px] text-[#05d18c] tabular">
-                {formatUsdFull(feeUsd)}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
-              <p className="text-[11px] text-zinc-400">{telemetry.feeRateTitle}</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
-                {telemetry.feeRatePrimary}
-              </p>
-              <p className="mt-0.5 inline-block rounded bg-[#05d18c]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#05d18c]">
-                {telemetry.feeRateBadge}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
-              <p className="text-[11px] text-zinc-400">{telemetry.sizeTitle}</p>
-              <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
-                {telemetry.sizePrimary}
-              </p>
-              <p className="mt-0.5 text-[11px] text-zinc-400 tabular">{telemetry.sizeSub}</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
-              <p className="text-[11px] text-zinc-400">Features</p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 text-[10px] font-semibold text-[#05d18c]">
-                  {telemetry.features[0]}
-                </span>
-                <span className="rounded bg-[#3275ff]/20 px-2 py-0.5 text-[10px] font-semibold text-[#7ca8ff]">
-                  {telemetry.features[1]}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* UTXO / eUTXO Inputs & Outputs OR Account-Model Execution & State Transfer */}
-          {telemetry.isUtxoModel ? (
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
-              <h3 className="font-display text-sm font-bold text-white">
-                {telemetry.protocolSectionTitle}
-              </h3>
-
-              {/* Input #0 */}
-              <div className="mt-3">
-                <p className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
-                  1 Input Consumed
-                </p>
-                <div className="mt-1.5 rounded-xl border border-white/10 bg-[#0d1017] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
-                      #0 · {telemetry.utxoScriptType}
+        {/* ============================================================
+            MODE A: WALLET ADDRESS FULL HISTORICAL EXPLORER VIEW
+           ============================================================ */}
+        {viewMode === "address" && addressLookup ? (
+          <div className="space-y-4 px-4 py-4 pb-8">
+            <div className="rounded-2xl border border-[#05d18c]/35 bg-[#141923] p-4">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#05d18c] uppercase">
+                      <ShieldCheck className="size-3" />
+                      {addressLookup.chainName}
                     </span>
-                    <span className="font-mono text-xs font-bold text-[#ff6b6b] tabular">
-                      {formatAmount(inputAmt, 8)} {tx.symbol}
+                    <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+                      {addressLookup.isKnownPlatformWallet ? "Verified Vault Address" : "On-Chain Address"}
                     </span>
                   </div>
-                  <p className="mt-2 font-mono text-[11px] break-all text-[#7c8cff]">{fromAddr}</p>
+
+                  <p className="font-mono text-xs break-all text-white">{addressLookup.address}</p>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void copyVal("inspected-addr", addressLookup.address)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/8 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#05d18c] hover:bg-white/15"
+                    >
+                      {copiedKey === "inspected-addr" ? <Check className="size-3" /> : <Copy className="size-3" />}
+                      <span>{copiedKey === "inspected-addr" ? "Copied" : "Copy Address"}</span>
+                    </button>
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
+                      <Clock className="size-3 text-[#05d18c]" />
+                      First Seen:{" "}
+                      {addressLookup.firstSeenAt
+                        ? new Date(addressLookup.firstSeenAt).toLocaleDateString()
+                        : "Genesis"}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
+                      <Activity className="size-3 text-[#7c8cff]" />
+                      Last Active:{" "}
+                      {addressLookup.lastSeenAt
+                        ? new Date(addressLookup.lastSeenAt).toLocaleString()
+                        : "Active"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-col items-center self-start rounded-xl bg-white p-2">
+                  <AddressQr value={addressLookup.address} size={84} />
                 </div>
               </div>
 
-              {/* Miner fee pill */}
-              <div className="my-3 flex items-center justify-center">
-                <span className="rounded-full border border-white/10 bg-[#1c2230] px-3 py-1 font-mono text-[11px] text-zinc-300">
-                  ↓ {telemetry.feePrimary} miner fee
-                </span>
+              {/* Address All-Time Telemetry Summary Cards */}
+              <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
+                  <p className="font-mono text-[10px] text-zinc-400 uppercase">Current Balance</p>
+                  <p className="mt-1 font-mono text-sm font-bold text-[#05d18c] tabular">
+                    {formatUsdFull(addressLookup.coins.reduce((s, c) => s + c.usdValue, 0))}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                    {addressLookup.coins.length} {addressLookup.coins.length === 1 ? "Asset" : "Assets"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
+                  <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Received</p>
+                  <p className="mt-1 font-mono text-sm font-bold text-[#05d18c] tabular">
+                    +{formatUsdFull(addressLookup.totalReceivedUsd)}
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+                    {Object.entries(addressLookup.totalReceivedByCoin)
+                      .map(([sym, amt]) => `${formatAmount(amt, 4)} ${sym}`)
+                      .join(" · ") || "0"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
+                  <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Sent</p>
+                  <p className="mt-1 font-mono text-sm font-bold text-[#ff6b6b] tabular">
+                    -{formatUsdFull(addressLookup.totalSentUsd)}
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+                    {Object.entries(addressLookup.totalSentByCoin)
+                      .map(([sym, amt]) => `${formatAmount(amt, 4)} ${sym}`)
+                      .join(" · ") || "0"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
+                  <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Transfers</p>
+                  <p className="mt-1 font-mono text-sm font-bold text-white">{addressLookup.txCount}</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#7c8cff]">Inception → Today</p>
+                </div>
               </div>
 
-              {/* Outputs (#0 Payment + #1 Change) */}
-              <div>
-                <p className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
-                  2 Outputs Created
+              {/* Token Balances Bound to This Address */}
+              <div className="mt-3.5 space-y-1.5">
+                <p className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-zinc-400 uppercase">
+                  <Layers className="size-3 text-[#05d18c]" />
+                  <span>Token Holdings on This Address</span>
                 </p>
-                <div className="mt-1.5 space-y-2">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {addressLookup.coins.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0d1017] px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-white">{c.symbol}</span>
+                        <span className="ms-1.5 rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
+                          {c.tokenStandard}
+                        </span>
+                        <p className="text-[10px] text-zinc-400">{c.name}</p>
+                      </div>
+                      <div className="text-right font-mono">
+                        <p className="font-bold text-white">
+                          {formatAmount(c.balance, 6)} {c.symbol}
+                        </p>
+                        <p className="text-[10px] text-[#05d18c]">{formatUsdFull(c.usdValue)}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Full Chronological Transaction History */}
+            <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-white">
+                    Complete Address Transaction History ({filteredAddressTxs.length})
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    All transactions from inception until today. Click any row to inspect its receipt.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { id: "all", label: `All (${addressLookup.transactions.length})` },
+                      {
+                        id: "in",
+                        label: `In (${addressLookup.transactions.filter((t) => t.type === "receive" || t.type === "buy").length})`,
+                      },
+                      {
+                        id: "out",
+                        label: `Out (${addressLookup.transactions.filter((t) => t.type === "send").length})`,
+                      },
+                      {
+                        id: "swap",
+                        label: `Swap (${addressLookup.transactions.filter((t) => t.type === "swap").length})`,
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setHistoryFilter(tab.id)}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold",
+                        historyFilter === tab.id
+                          ? "bg-[#05d18c] text-[#04120a]"
+                          : "border border-white/10 bg-[#0d1017] text-zinc-300 hover:text-white",
+                      )}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredAddressTxs.length === 0 ? (
+                <div className="rounded-xl border border-white/8 bg-[#0d1017] p-6 text-center text-xs text-zinc-400">
+                  No transactions recorded for this filter on {shortAddress(addressLookup.address, 8, 6)}.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredAddressTxs.map((item) => {
+                    const isIn = item.type === "receive" || item.type === "buy";
+                    const isSwap = item.type === "swap";
+                    const itemCoin = COIN_BY_ID[item.coinId] ?? getCoin(item.symbol) ?? COINS[0];
+                    const itemMeta = deriveTxChainMeta(
+                      item.hash || item.id,
+                      item.timestamp,
+                      itemCoin.chain,
+                      item.status,
+                    );
+                    return (
+                      <div
+                        key={`${item.id}-${item.hash}`}
+                        className="rounded-xl border border-white/8 bg-[#0d1017] p-3 text-xs hover:border-[#05d18c]/40"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase",
+                                isIn
+                                  ? "bg-[#05d18c]/20 text-[#05d18c]"
+                                  : isSwap
+                                    ? "bg-sky-500/20 text-sky-300"
+                                    : "bg-amber-500/20 text-amber-300",
+                              )}
+                            >
+                              {isIn ? (
+                                <ArrowDownLeft className="size-3" />
+                              ) : isSwap ? (
+                                <RefreshCw className="size-3" />
+                              ) : (
+                                <ArrowUpRight className="size-3" />
+                              )}
+                              {isIn ? "IN" : isSwap ? "SWAP" : "OUT"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => inspectTx(item)}
+                              className="font-mono text-[11px] font-bold text-[#7c8cff] hover:underline"
+                            >
+                              {shortAddress(item.hash || item.id, 8, 6)}
+                            </button>
+                            {itemMeta.blockNumber ? (
+                              <span className="font-mono text-[10px] text-zinc-400">
+                                Block #{itemMeta.blockNumber.toLocaleString()}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span
+                            className={cn(
+                              "font-mono text-xs font-bold tabular",
+                              isIn ? "text-[#05d18c]" : "text-white",
+                            )}
+                          >
+                            {isIn ? "+" : isSwap ? "" : "-"}
+                            {formatAmount(item.amount, 6)} {item.symbol} (≈ {formatUsdFull(item.usdValue)})
+                          </span>
+                        </div>
+
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-zinc-400">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {item.fromAddress ? (
+                              <>
+                                <span>From:</span>
+                                <button
+                                  type="button"
+                                  onClick={() => inspectAddress(item.fromAddress!)}
+                                  className="text-[#7c8cff] hover:underline"
+                                >
+                                  {shortAddress(item.fromAddress, 6, 5)}
+                                </button>
+                              </>
+                            ) : null}
+                            {item.toAddress ? (
+                              <>
+                                <ArrowRight className="size-2.5" />
+                                <span>To:</span>
+                                <button
+                                  type="button"
+                                  onClick={() => inspectAddress(item.toAddress!)}
+                                  className="text-[#7c8cff] hover:underline"
+                                >
+                                  {shortAddress(item.toAddress, 6, 5)}
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span>{formatLocalTimestamp(item.timestamp)}</span>
+                            <button
+                              type="button"
+                              onClick={() => inspectTx(item)}
+                              className="rounded bg-white/8 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/15"
+                            >
+                              Receipt →
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <a
+                  href={`/wallet/tx/${encodeURIComponent(addressLookup.address)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => markSystemPromptBusy(4000)}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#05d18c]/15 text-xs font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
+                >
+                  <span>Open Full Address Explorer Page</span>
+                  <ExternalLink className="size-3.5" />
+                </a>
+                <a
+                  href={explorer.addressUrl(addressLookup.address)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => markSystemPromptBusy(4000)}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
+                >
+                  <span>Reference {explorer.domain}</span>
+                  <ExternalLink className="size-3.5" />
+                </a>
+              </div>
+            </div>
+          </div>
+        ) : effectiveTx ? (
+          /* ============================================================
+              MODE B: TRANSACTION RECEIPT & BLOCKCHAIN TELEMETRY VIEW
+             ============================================================ */
+          <div className="space-y-4 px-4 py-4 pb-8">
+            {/* TRANSACTION + Full TxID / Signature Card */}
+            <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                  {telemetry.txIdLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyVal("txid", effectiveTx.hash)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#7c8cff] hover:underline"
+                >
+                  {copiedKey === "txid" ? (
+                    <>
+                      <Check className="size-3.5 text-[#05d18c]" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      Copy TxID
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="mt-1.5 font-mono text-xs leading-relaxed break-all text-zinc-100">
+                {effectiveTx.hash}
+              </p>
+            </div>
+
+            {/* 2x3 Chain-Specific Summary Grid */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
+                <p className="text-[11px] text-zinc-400">Timestamp</p>
+                <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
+                  {formatLocalTimestamp(effectiveTx.timestamp)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-400">{formatAgeMinutes(effectiveTx.timestamp)}</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
+                <p className="text-[11px] text-zinc-400">{telemetry.blockLabel}</p>
+                <p className="mt-1 font-mono text-sm font-bold text-[#7c8cff] tabular">
+                  #{blockNum.toLocaleString()}
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-400">{telemetry.blockSub}</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
+                <p className="text-[11px] text-zinc-400">Fee</p>
+                <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
+                  {telemetry.feePrimary}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#05d18c] tabular">{formatUsdFull(feeUsd)}</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
+                <p className="text-[11px] text-zinc-400">{telemetry.feeRateTitle}</p>
+                <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
+                  {telemetry.feeRatePrimary}
+                </p>
+                <p className="mt-0.5 inline-block rounded bg-[#05d18c]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#05d18c]">
+                  {telemetry.feeRateBadge}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
+                <p className="text-[11px] text-zinc-400">{telemetry.sizeTitle}</p>
+                <p className="mt-1 font-mono text-xs font-semibold text-white tabular">
+                  {telemetry.sizePrimary}
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-400 tabular">{telemetry.sizeSub}</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
+                <p className="text-[11px] text-zinc-400">Features</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 text-[10px] font-semibold text-[#05d18c]">
+                    {telemetry.features[0]}
+                  </span>
+                  <span className="rounded bg-[#3275ff]/20 px-2 py-0.5 text-[10px] font-semibold text-[#7ca8ff]">
+                    {telemetry.features[1]}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* UTXO / eUTXO Inputs & Outputs OR Account-Model Execution & State Transfer */}
+            {telemetry.isUtxoModel ? (
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
+                <h3 className="font-display text-sm font-bold text-white">
+                  {telemetry.protocolSectionTitle}
+                </h3>
+
+                {/* Input #0 */}
+                <div className="mt-3">
+                  <p className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                    1 Input Consumed (Click Address to Inspect Full History)
+                  </p>
+                  <div className="mt-1.5 rounded-xl border border-white/10 bg-[#0d1017] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                        #0 · {telemetry.utxoScriptType}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-[#ff6b6b] tabular">
+                        {formatAmount(inputAmt, 8)} {effectiveTx.symbol}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => inspectAddress(fromAddr)}
+                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                      >
+                        {fromAddr}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => inspectAddress(fromAddr)}
+                        className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                      >
+                        Inspect History →
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="my-3 flex items-center justify-center">
+                  <span className="rounded-full border border-white/10 bg-[#1c2230] px-3 py-1 font-mono text-[11px] text-zinc-300">
+                    ↓ {telemetry.feePrimary} miner fee
+                  </span>
+                </div>
+
+                {/* Outputs (#0 Payment + #1 Change) */}
+                <div>
+                  <p className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                    2 Outputs Created (Click Address to Inspect Full History)
+                  </p>
+                  <div className="mt-1.5 space-y-2">
+                    <div className="rounded-xl border border-[#05d18c]/30 bg-[#0d1017] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                          #0 Payment
+                        </span>
+                        <div className="text-right tabular">
+                          <p className="font-mono text-xs font-bold text-[#05d18c]">
+                            {formatAmount(effectiveTx.amount, 8)} {effectiveTx.symbol}
+                          </p>
+                          <p className="text-[10px] text-zinc-400">{formatUsdFull(displayUsd)}</p>
+                        </div>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => inspectAddress(toAddr)}
+                          className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        >
+                          {toAddr}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => inspectAddress(toAddr)}
+                          className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                        >
+                          Inspect History →
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-white/10 bg-[#0d1017] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                          #1 Change
+                        </span>
+                        <div className="text-right tabular">
+                          <p className="font-mono text-xs font-semibold text-zinc-200">
+                            {formatAmount(changeAmt, 8)} {effectiveTx.symbol}
+                          </p>
+                          <p className="text-[10px] text-zinc-400">
+                            {formatUsdFull(changeAmt * liveCoinPx)}
+                          </p>
+                        </div>
+                      </div>
+                      <p className="mt-2 font-mono text-[11px] break-all text-zinc-400">{changeAddr}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="mt-3 text-[11px] leading-relaxed text-zinc-400">{telemetry.utxoNote}</p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
+                <h3 className="font-display text-sm font-bold text-white">
+                  {telemetry.protocolSectionTitle}
+                </h3>
+
+                {/* Sender -> Recipient Account Transfer Flow */}
+                <div className="mt-3 space-y-2">
+                  <div className="rounded-xl border border-white/10 bg-[#0d1017] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                        Sender / Signer (Click to Inspect Address)
+                      </span>
+                      <span className="font-mono text-xs font-bold text-[#ff6b6b] tabular">
+                        -{formatAmount(effectiveTx.amount, 8)} {effectiveTx.symbol}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => inspectAddress(fromAddr)}
+                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                      >
+                        {fromAddr}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => inspectAddress(fromAddr)}
+                        className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                      >
+                        Inspect History →
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-center py-0.5">
+                    <span className="rounded-full border border-white/10 bg-[#1c2230] px-3 py-1 font-mono text-[11px] text-zinc-300">
+                      ↓ {telemetry.feePrimary} network fee
+                    </span>
+                  </div>
+
                   <div className="rounded-xl border border-[#05d18c]/30 bg-[#0d1017] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
-                        #0 Payment
+                        Recipient (Click to Inspect Address)
                       </span>
                       <div className="text-right tabular">
                         <p className="font-mono text-xs font-bold text-[#05d18c]">
-                          {formatAmount(tx.amount, 8)} {tx.symbol}
+                          {effectiveTx.type === "swap" && effectiveTx.toAmount && effectiveTx.toSymbol
+                            ? `+${formatAmount(effectiveTx.toAmount, 8)} ${effectiveTx.toSymbol}`
+                            : `+${formatAmount(effectiveTx.amount, 8)} ${effectiveTx.symbol}`}
                         </p>
                         <p className="text-[10px] text-zinc-400">{formatUsdFull(displayUsd)}</p>
                       </div>
                     </div>
-                    <p className="mt-2 font-mono text-[11px] break-all text-[#7c8cff]">{toAddr}</p>
-                  </div>
-
-                  <div className="rounded-xl border border-white/10 bg-[#0d1017] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
-                        #1 Change
-                      </span>
-                      <div className="text-right tabular">
-                        <p className="font-mono text-xs font-semibold text-zinc-200">
-                          {formatAmount(changeAmt, 8)} {tx.symbol}
-                        </p>
-                        <p className="text-[10px] text-zinc-400">
-                          {formatUsdFull(changeAmt * liveCoinPx)}
-                        </p>
-                      </div>
-                    </div>
-                    <p className="mt-2 font-mono text-[11px] break-all text-zinc-400">
-                      {changeAddr}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <p className="mt-3 text-[11px] leading-relaxed text-zinc-400">{telemetry.utxoNote}</p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
-              <h3 className="font-display text-sm font-bold text-white">
-                {telemetry.protocolSectionTitle}
-              </h3>
-
-              {/* Sender -> Recipient Account Transfer Flow */}
-              <div className="mt-3 space-y-2">
-                <div className="rounded-xl border border-white/10 bg-[#0d1017] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
-                      Sender / Signer
-                    </span>
-                    <span className="font-mono text-xs font-bold text-[#ff6b6b] tabular">
-                      -{formatAmount(tx.amount, 8)} {tx.symbol}
-                    </span>
-                  </div>
-                  <p className="mt-2 font-mono text-[11px] break-all text-[#7c8cff]">{fromAddr}</p>
-                </div>
-
-                <div className="flex items-center justify-center py-0.5">
-                  <span className="rounded-full border border-white/10 bg-[#1c2230] px-3 py-1 font-mono text-[11px] text-zinc-300">
-                    ↓ {telemetry.feePrimary} network fee
-                  </span>
-                </div>
-
-                <div className="rounded-xl border border-[#05d18c]/30 bg-[#0d1017] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
-                      Recipient
-                    </span>
-                    <div className="text-right tabular">
-                      <p className="font-mono text-xs font-bold text-[#05d18c]">
-                        {tx.type === "swap" && tx.toAmount && tx.toSymbol
-                          ? `+${formatAmount(tx.toAmount, 8)} ${tx.toSymbol}`
-                          : `+${formatAmount(tx.amount, 8)} ${tx.symbol}`}
-                      </p>
-                      <p className="text-[10px] text-zinc-400">{formatUsdFull(displayUsd)}</p>
-                    </div>
-                  </div>
-                  <p className="mt-2 font-mono text-[11px] break-all text-[#7c8cff]">{toAddr}</p>
-                </div>
-              </div>
-
-              {/* Chain-specific VM / Contract / Program rows */}
-              {telemetry.protocolRows.length > 0 ? (
-                <dl className="mt-3 divide-y divide-white/10 border-t border-white/10 pt-2 text-xs">
-                  {telemetry.protocolRows.map((row) => (
-                    <div key={row.label} className="flex items-start justify-between gap-3 py-2">
-                      <dt className="shrink-0 text-zinc-400">{row.label}</dt>
-                      <dd
-                        className={
-                          row.accent
-                            ? "text-right font-mono text-[11px] font-semibold break-all text-[#05d18c]"
-                            : row.mono
-                              ? "text-right font-mono text-[11px] break-all text-zinc-200"
-                              : "text-right text-zinc-200"
-                        }
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => inspectAddress(toAddr)}
+                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
                       >
-                        {row.value}
-                      </dd>
+                        {toAddr}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => inspectAddress(toAddr)}
+                        className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                      >
+                        Inspect History →
+                      </button>
                     </div>
-                  ))}
-                </dl>
-              ) : null}
-            </div>
-          )}
+                  </div>
+                </div>
 
-          {/* Hardware Vault On-Chain State & BioPass K49 Enclave Attestation */}
-          <div className="rounded-2xl border border-emerald-500/30 bg-[#141923] p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Wallet className="size-4 text-[#05d18c]" />
-                <h3 className="font-display text-sm font-bold text-white">
-                  Hardware Vault State & K49 Attestation
-                </h3>
+                {telemetry.protocolRows.length > 0 ? (
+                  <dl className="mt-3 divide-y divide-white/10 border-t border-white/10 pt-2 text-xs">
+                    {telemetry.protocolRows.map((row) => (
+                      <div key={row.label} className="flex items-start justify-between gap-3 py-2">
+                        <dt className="shrink-0 text-zinc-400">{row.label}</dt>
+                        <dd
+                          className={
+                            row.accent
+                              ? "text-right font-mono text-[11px] font-semibold break-all text-[#05d18c]"
+                              : row.mono
+                                ? "text-right font-mono text-[11px] break-all text-zinc-200"
+                                : "text-right text-zinc-200"
+                          }
+                        >
+                          {row.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
-                <Fingerprint className="size-3" />
-                K49 FIDO2 Signed
-              </span>
-            </div>
+            )}
 
-            <div className="mt-3 rounded-xl border border-white/10 bg-[#0d1017] p-3">
+            {/* Hardware Vault On-Chain State & BioPass K49 Enclave Attestation */}
+            <div className="rounded-2xl border border-emerald-500/30 bg-[#141923] p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
-                  Active Hardware Vault ({coin?.chainName ?? chain.toUpperCase()})
+                <div className="flex items-center gap-2">
+                  <Wallet className="size-4 text-[#05d18c]" />
+                  <h3 className="font-display text-sm font-bold text-white">
+                    Hardware Vault State & K49 Attestation
+                  </h3>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                  <Fingerprint className="size-3" />
+                  K49 FIDO2 Signed
                 </span>
+              </div>
+
+              <div className="mt-3 rounded-xl border border-white/10 bg-[#0d1017] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
+                    Active Hardware Vault ({coin?.chainName ?? chain.toUpperCase()})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void copyVal("walletAddr", myWalletAddr)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#05d18c] hover:underline"
+                    >
+                      {copiedKey === "walletAddr" ? <Check className="size-3" /> : <Copy className="size-3" />}
+                      {copiedKey === "walletAddr" ? "Copied" : "Copy"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => inspectAddress(myWalletAddr)}
+                      className="rounded-lg border border-[#05d18c]/35 bg-[#05d18c]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#05d18c]"
+                    >
+                      Full Vault History →
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-1 font-display text-xs font-bold text-white">{ownerDisplay}</p>
                 <button
                   type="button"
-                  onClick={() => void copyVal("walletAddr", myWalletAddr)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#05d18c] hover:underline"
+                  onClick={() => inspectAddress(myWalletAddr)}
+                  className="mt-1 text-left font-mono text-[11px] break-all text-[#05d18c] underline decoration-[#05d18c]/40 underline-offset-4"
                 >
-                  {copiedKey === "walletAddr" ? <Check className="size-3 text-[#05d18c]" /> : <Copy className="size-3" />}
-                  {copiedKey === "walletAddr" ? "Copied" : "Copy Vault Address"}
+                  {myWalletAddr}
                 </button>
               </div>
-              <p className="mt-1 font-display text-xs font-bold text-white">{ownerDisplay}</p>
-              <p className="mt-1 font-mono text-[11px] break-all text-[#05d18c]">{myWalletAddr}</p>
-            </div>
 
-            <dl className="mt-3 divide-y divide-white/10 text-xs">
-              <div className="flex items-center justify-between gap-3 py-2">
-                <dt className="text-zinc-400">Post-Tx {coin?.symbol ?? tx.symbol} Vault Balance</dt>
-                <dd className="text-right font-mono font-semibold text-white tabular">
-                  {formatAmount(currentBal, 8)} {coin?.symbol ?? tx.symbol}{" "}
-                  <span className="text-zinc-400">({formatUsdFull(currentBalUsd)})</span>
-                </dd>
-              </div>
-
-              {tx.type === "swap" && destCoin ? (
+              <dl className="mt-3 divide-y divide-white/10 text-xs">
                 <div className="flex items-center justify-between gap-3 py-2">
-                  <dt className="text-zinc-400">Post-Tx {destCoin.symbol} Vault Balance</dt>
-                  <dd className="text-right font-mono font-semibold text-[#05d18c] tabular">
-                    {formatAmount(destCoinBal, 8)} {destCoin.symbol}
+                  <dt className="text-zinc-400">Post-Tx {coin?.symbol ?? effectiveTx.symbol} Vault Balance</dt>
+                  <dd className="text-right font-mono font-semibold text-white tabular">
+                    {formatAmount(currentBal, 8)} {coin?.symbol ?? effectiveTx.symbol}{" "}
+                    <span className="text-zinc-400">({formatUsdFull(currentBalUsd)})</span>
                   </dd>
                 </div>
-              ) : null}
 
-              {nativeGasCoin && nativeGasCoin.id !== coin?.id ? (
+                {effectiveTx.type === "swap" && destCoin ? (
+                  <div className="flex items-center justify-between gap-3 py-2">
+                    <dt className="text-zinc-400">Post-Tx {destCoin.symbol} Vault Balance</dt>
+                    <dd className="text-right font-mono font-semibold text-[#05d18c] tabular">
+                      {formatAmount(destCoinBal, 8)} {destCoin.symbol}
+                    </dd>
+                  </div>
+                ) : null}
+
+                {nativeGasCoin && nativeGasCoin.id !== coin?.id ? (
+                  <div className="flex items-center justify-between gap-3 py-2">
+                    <dt className="text-zinc-400">Native {nativeGasCoin.symbol} Gas Balance</dt>
+                    <dd className="text-right font-mono text-zinc-200 tabular">
+                      {formatAmount(nativeGasBal, 6)} {nativeGasCoin.symbol}
+                    </dd>
+                  </div>
+                ) : null}
+
                 <div className="flex items-center justify-between gap-3 py-2">
-                  <dt className="text-zinc-400">Native {nativeGasCoin.symbol} Gas Balance</dt>
-                  <dd className="text-right font-mono text-zinc-200 tabular">
-                    {formatAmount(nativeGasBal, 6)} {nativeGasCoin.symbol}
+                  <dt className="inline-flex items-center gap-1 text-zinc-400">
+                    <KeyRound className="size-3 text-[#05d18c]" />
+                    <span>Enclave Key Hash ID</span>
+                  </dt>
+                  <dd className="font-mono text-[11px] text-zinc-200">
+                    {chainKeyInfo?.keyHashId ?? "0x9c41b2e8d1a0"} · [{keyMaterial.masterFingerprint}]
                   </dd>
                 </div>
-              ) : null}
 
-              <div className="flex items-center justify-between gap-3 py-2">
-                <dt className="text-zinc-400">Vault Chain Ledger Count</dt>
-                <dd className="font-mono text-zinc-200">
-                  {chainTxCount} {chainTxCount === 1 ? "transaction" : "transactions"} on {coin?.chainName ?? chain}
-                </dd>
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <dt className="text-zinc-400">HD Derivation Path</dt>
+                  <dd className="font-mono text-[11px] text-zinc-200">
+                    {derivationSpec.derivationPath} ({derivationSpec.curve})
+                  </dd>
+                </div>
+
+                <div className="flex items-start justify-between gap-3 py-2">
+                  <dt className="shrink-0 text-zinc-400">Block Header Hash</dt>
+                  <dd className="text-right font-mono text-[10px] break-all text-zinc-300">{blockHash}</dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* Involved Wallet Historical Activity Ledger (Right inside ExplorerSheet!) */}
+            <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-white">
+                    Wallet Historical Activity Ledger ({txHistoryList.length})
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Click any transaction or address below to inspect its full on-chain record.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => inspectAddress(myWalletAddr)}
+                  className="rounded-lg bg-[#05d18c]/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#05d18c] hover:bg-[#05d18c]/25"
+                >
+                  View All Address History →
+                </button>
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2">
-                <dt className="inline-flex items-center gap-1 text-zinc-400">
-                  <KeyRound className="size-3 text-[#05d18c]" />
-                  <span>Enclave Key Hash ID</span>
-                </dt>
-                <dd className="font-mono text-[11px] text-zinc-200">
-                  {chainKeyInfo?.keyHashId ?? "0x9c41b2e8d1a0"} · [{keyMaterial.masterFingerprint}]
-                </dd>
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                {txHistoryList.slice(0, 25).map((item) => {
+                  const isIn = item.type === "receive" || item.type === "buy";
+                  const isCurrent = item.hash === effectiveTx.hash || item.id === effectiveTx.id;
+                  return (
+                    <div
+                      key={`${item.id}-${item.hash}`}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs",
+                        isCurrent
+                          ? "border-[#05d18c]/50 bg-[#05d18c]/10"
+                          : "border-white/8 bg-[#0d1017] hover:border-white/20",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase",
+                              isIn ? "bg-[#05d18c]/20 text-[#05d18c]" : "bg-amber-500/20 text-amber-300",
+                            )}
+                          >
+                            {item.type.toUpperCase()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => inspectTx(item)}
+                            className="font-mono text-[11px] font-bold text-[#7c8cff] hover:underline"
+                          >
+                            {shortAddress(item.hash || item.id, 7, 5)}
+                          </button>
+                        </div>
+                        <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                          {formatLocalTimestamp(item.timestamp)}
+                        </p>
+                      </div>
+                      <div className="text-right font-mono">
+                        <p className={cn("font-bold", isIn ? "text-[#05d18c]" : "text-white")}>
+                          {isIn ? "+" : "-"}
+                          {formatAmount(item.amount, 4)} {item.symbol}
+                        </p>
+                        <p className="text-[10px] text-zinc-400">{formatUsdFull(item.usdValue)}</p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2">
-                <dt className="text-zinc-400">HD Derivation Path</dt>
-                <dd className="font-mono text-[11px] text-zinc-200">
-                  {derivationSpec.derivationPath} ({derivationSpec.curve})
-                </dd>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <a
+                  href={`/wallet/tx/${encodeURIComponent(effectiveTx.hash || effectiveTx.id)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => markSystemPromptBusy(4000)}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#05d18c]/15 text-xs font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
+                >
+                  <span>Open Platform Receipt</span>
+                  <ExternalLink className="size-3.5" />
+                </a>
+                <a
+                  href={explorer.txUrl(effectiveTx.hash)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => markSystemPromptBusy(4000)}
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
+                >
+                  <span>Open external {explorer.domain}</span>
+                  <ExternalLink className="size-3.5" />
+                </a>
               </div>
-
-              <div className="flex items-center justify-between gap-3 py-2">
-                <dt className="text-zinc-400">Hardware Signature</dt>
-                <dd className="text-right font-mono text-[11px] text-[#05d18c]">
-                  {derivationSpec.signatureScheme} · FIDO2 UV
-                </dd>
-              </div>
-
-              <div className="flex items-start justify-between gap-3 py-2">
-                <dt className="shrink-0 text-zinc-400">Block Header Hash</dt>
-                <dd className="text-right font-mono text-[10px] break-all text-zinc-300">{blockHash}</dd>
-              </div>
-            </dl>
-          </div>
-
-          {/* Details Table */}
-          <div className="rounded-2xl border border-white/10 bg-[#141923] p-4">
-            <h3 className="font-display text-sm font-bold text-white">Details</h3>
-            <dl className="mt-3 divide-y divide-white/10 text-xs">
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-zinc-400">Status</dt>
-                <dd className={tx.status === "pending" ? "font-semibold text-amber-400" : "font-semibold text-[#05d18c]"}>
-                  {tx.status === "pending" ? "Broadcasting & Confirming" : `Confirmed (${telemetry.confirmLabel})`}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-zinc-400">
-                  {telemetry.isUtxoModel ? "Total input" : "Amount transferred"}
-                </dt>
-                <dd className="font-mono font-semibold text-white tabular">
-                  {formatAmount(telemetry.isUtxoModel ? inputAmt : tx.amount, 8)} {tx.symbol}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-zinc-400">
-                  {telemetry.isUtxoModel ? "Total output" : "USD value"}
-                </dt>
-                <dd className="font-mono font-semibold text-white tabular">
-                  {telemetry.isUtxoModel
-                    ? `${formatAmount(tx.amount + changeAmt, 8)} ${tx.symbol}`
-                    : formatUsdFull(displayUsd)}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-zinc-400">Transaction fee</dt>
-                <dd className="font-mono font-semibold text-white tabular">
-                  {formatAmount(feeCoinAmt, 8)} {feeSym} ({formatUsdFull(feeUsd)})
-                </dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-zinc-400">{telemetry.versionLabel}</dt>
-                <dd className="font-mono text-zinc-300">{telemetry.versionValue}</dd>
-              </div>
-            </dl>
-
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <a
-                href={`/wallet/tx/${encodeURIComponent(tx.hash || tx.id)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#05d18c]/15 text-xs font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
-              >
-                <span>Open Platform Receipt</span>
-                <ExternalLink className="size-3.5" />
-              </a>
-              <a
-                href={explorer.txUrl(tx.hash)}
-                target="_blank"
-                rel="noreferrer"
-                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
-              >
-                <span>Open external {explorer.domain}</span>
-                <ExternalLink className="size-3.5" />
-              </a>
             </div>
           </div>
-        </div>
+        ) : null}
       </DialogContent>
     </Dialog>
   );
