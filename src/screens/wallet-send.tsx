@@ -246,7 +246,7 @@ export function WalletSendScreen() {
   const [feeInfoOpen, setFeeInfoOpen] = useState(false);
 
   const [bookEntries, setBookEntries] = useState<BookEntry[]>([]);
-  const [selfLabel, setSelfLabel] = useState(() => activeKey?.keyLabel || "Main Wallet 1");
+  const [selfLabel, setSelfLabel] = useState(() => activeKey?.keyLabel || "BioPass K49 Vault");
   const [savedContacts, setSavedContacts] = useState<SavedContact[]>([]);
   const [showAllBook, setShowAllBook] = useState(false);
   const [addContactOpen, setAddContactOpen] = useState(false);
@@ -318,7 +318,7 @@ export function WalletSendScreen() {
       .filter((b) => b.address && validateAddress(b.address, coin.kind))
       .map((b, idx) => ({
         email: `${b.label}-${idx}`,
-        label: b.label || `Main Wallet ${idx + 2}`,
+        label: b.label || `Hardware Vault ${idx + 2}`,
         address: b.address,
       }));
   }, [bookEntries, coin]);
@@ -837,7 +837,7 @@ export function WalletSendScreen() {
     setAmount(formatInputAmount(maxSendableFor(holdings, coinId), coin.decimals));
   }
 
-  const fromLabel = activeKey?.keyLabel || selfLabel || "Main Wallet 1";
+  const fromLabel = activeKey?.keyLabel || selfLabel || "BioPass K49 Vault";
   const visibleOwnWallets = showAllBook ? ownOtherWallets : ownOtherWallets.slice(0, 5);
 
   const reviewFeeCoin = useMemo(() => {

@@ -56,13 +56,7 @@ export const notifyWalletMove = createServerFn({ method: "POST" })
     const owner = await walletEmailFor(data.email, data.token);
     if (!owner) return { ok: false as const };
     const { notifyMovement } = await import("./push-send");
-    const { CLIENT_ACCOUNT } = await import("./auth-config");
-    const login = data.email.trim().toLowerCase();
-    const emails = [login];
-    if (data.direction === "received" && owner === CLIENT_ACCOUNT.email.toLowerCase() && login !== CLIENT_ACCOUNT.email.toLowerCase()) {
-      emails.push(CLIENT_ACCOUNT.email);
-    }
-    await notifyMovement({ ...data, emails, account: login });
+    await notifyMovement({ ...data, emails: [owner], account: owner });
     return { ok: true as const };
   });
 
@@ -81,4 +75,29 @@ export const sendAdminNotice = createServerFn({ method: "POST" })
     const { sendCustomNotice } = await import("./push-send");
     const result = await sendCustomNotice(data.title, data.body);
     return { ok: true as const, ...result };
+  });
+
+export const sendAdminUserNotice = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      proof: z.string().max(200),
+      email: z.string().min(1).max(200),
+      title: z.string().max(80),
+      body: z.string().min(1).max(240),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (data.proof !== ADMIN_ACCOUNT.password) {
+      return { ok: false as const, error: "denied" as const, sent: 0, devices: 0 };
+    }
+    const { sendUserNotice } = await import("./push-send");
+    const result = await sendUserNotice(data.email, data.title, data.body);
+    return { ok: true as const, ...result };
+  });
+
+export const pollUserNotifications = createServerFn({ method: "POST" })
+  .validator(z.object({ email: z.string().max(200) }))
+  .handler(async ({ data }) => {
+    const { pollUserNotificationsServer } = await import("./push-send");
+    return pollUserNotificationsServer(data.email);
   });

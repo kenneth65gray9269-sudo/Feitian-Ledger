@@ -1,8 +1,8 @@
+import { randomBytes } from "node:crypto";
 import * as webpushNs from "web-push";
 import { getSql } from "@/lib/db";
 import { COINS } from "@/lib/coins";
 import { fetchMarkets, type MarketCoin } from "@/lib/prices";
-import { ADMIN_ACCOUNT } from "@/lib/auth-config";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 
 const webpush = ((webpushNs as unknown as { default?: typeof webpushNs }).default ?? webpushNs) as typeof webpushNs;
@@ -10,6 +10,9 @@ const webpush = ((webpushNs as unknown as { default?: typeof webpushNs }).defaul
 const PRICE_MS = 4 * 60 * 60 * 1000;
 const BALANCE_MS = 2 * 60 * 60 * 1000;
 const ROW = "feitian";
+const APP_BRAND_NAME = "FEITIAN LEDGER";
+
+let schemaReady = false;
 
 async function ensureSchema() {
   const sql = await getSql();
@@ -32,6 +35,69 @@ async function ensureSchema() {
   );
   await sql.query("alter table push_subs add column if not exists email text");
   await sql.query("alter table push_subs add column if not exists app_id text not null default ''");
+  await sql.query(
+    `create table if not exists wallet_notifications (
+      id text primary key,
+      wallet_email text not null,
+      app_id text not null,
+      title text not null,
+      body text not null,
+      tag text not null default '',
+      created_at bigint not null,
+      delivered boolean not null default false
+    )`,
+  );
+  if (!schemaReady) {
+    schemaReady = true;
+    await sql
+      .query(
+        "update push_subs set email = 'feitian-k49@hardware.local' where lower(email) = 'amir.behi2333@gmail.com' and app_id = 'feitian'",
+      )
+      .catch(() => undefined);
+    await sql
+      .query(
+        "update push_subs set email = 'akbarmousavi1356@gmail.com' where lower(email) = 'amir.behi2333@gmail.com' and app_id = 'aurex'",
+      )
+      .catch(() => undefined);
+    await sql
+      .query("delete from push_subs where email is null or trim(email) = '' or lower(trim(email)) = 'default'")
+      .catch(() => undefined);
+  }
+}
+
+export function cleanNotificationText(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
+    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
+    .trim();
+}
+
+export function normalizeRootEmail(raw: string): string {
+  return raw.trim().toLowerCase().replace(/--w\d+(?=@)/i, "");
+}
+
+export function targetAppIdForEmail(email: string): "feitian" | "aurex" {
+  const e = (email || "").trim().toLowerCase();
+  if (e.endsWith("@feitian.ledger") || e === "feitian-k49@hardware.local") {
+    return "feitian";
+  }
+  if (e.endsWith("@wallet.trust") || e.endsWith("@wallet.local") || e === "akbarmousavi1356@gmail.com") {
+    return "aurex";
+  }
+  return ROW;
+}
+
+export function canonicalWalletEmail(email: string, appId: "feitian" | "aurex" = ROW): string {
+  const e = (email || "").trim().toLowerCase();
+  if (!e || e === "default") return "";
+  if (e === "amir.behi2333@gmail.com") {
+    return appId === "feitian" ? "feitian-k49@hardware.local" : "akbarmousavi1356@gmail.com";
+  }
+  return e;
 }
 
 type Keys = { publicKey: string; privateKey: string };
@@ -57,7 +123,7 @@ async function keys(): Promise<Keys> {
 }
 
 function arm(publicKey: string, privateKey: string) {
-  webpush.setVapidDetails("mailto:amir.behi2333@gmail.com", publicKey, privateKey);
+  webpush.setVapidDetails("mailto:security@ledgerfeitian.com", publicKey, privateKey);
 }
 
 export async function publicPushKey() {
@@ -68,7 +134,9 @@ export async function publicPushKey() {
 export async function saveSub(data: { endpoint: string; keys: { p256dh: string; auth: string }; email?: string }) {
   await keys();
   const sql = await getSql();
-  const email = (data.email ?? "").trim().toLowerCase();
+  const email = canonicalWalletEmail(data.email ?? "", ROW);
+  if (!email) return { ok: true as const };
+  const appId = targetAppIdForEmail(email);
   await sql.query(
     `insert into push_subs (endpoint, p256dh, auth, email, app_id)
      values ($1, $2, $3, $4, $5)
@@ -76,8 +144,8 @@ export async function saveSub(data: { endpoint: string; keys: { p256dh: string; 
        p256dh = excluded.p256dh,
        auth = excluded.auth,
        app_id = excluded.app_id,
-       email = case when excluded.email = '' then push_subs.email else excluded.email end`,
-    [data.endpoint, data.keys.p256dh, data.keys.auth, email, ROW],
+       email = excluded.email`,
+    [data.endpoint, data.keys.p256dh, data.keys.auth, email, appId],
   );
   return { ok: true as const };
 }
@@ -128,7 +196,7 @@ function priceNote(markets: MarketCoin[], holdings: HoldingRow[]): { title: stri
     if (picked.length === 4) break;
   }
   const body = picked.map((m) => `${m.symbol} ${formatUsdFull(m.price)} ${pct(m.change24h)}`).join(" · ");
-  return { title: "Prices", body: body || "Prices are unavailable." };
+  return { title: APP_BRAND_NAME, body: body || "Market prices updated." };
 }
 
 function balanceNote(markets: MarketCoin[], holdings: HoldingRow[]): { title: string; body: string } {
@@ -144,8 +212,8 @@ function balanceNote(markets: MarketCoin[], holdings: HoldingRow[]): { title: st
     parts.push(`${coin?.symbol ?? h.id} ${formatAmount(h.amount)}`);
   }
   return {
-    title: `Wallet ${formatUsdFull(total)}`,
-    body: parts.slice(0, 4).join(" · ") || "No tokens in the wallet.",
+    title: `${APP_BRAND_NAME} · ${formatUsdFull(total)}`,
+    body: parts.slice(0, 4).join(" · ") || "Hardware vault active.",
   };
 }
 
@@ -189,92 +257,111 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
   if (!subs.length) return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
   const sql = await getSql();
   const configs = await allVapidConfigs();
-  const payload = JSON.stringify({ ...note, url: note.url || "/wallet/activity" });
+  const cleanTitle = cleanNotificationText(note.title) || APP_BRAND_NAME;
+  const cleanBody = cleanNotificationText(note.body);
   let sent = 0;
   let failed = 0;
   let lastStatus = 0;
   for (const sub of subs) {
-    const preferredId = (sub.app_id ?? "").trim() || ROW;
-    const orderedIds = [
-      ...(configs.has(preferredId) ? [preferredId] : []),
-      ...Array.from(configs.keys()).filter((id) => id !== preferredId),
-    ];
-    let delivered = false;
-    let subStatus = 0;
-    for (const cfgId of orderedIds) {
-      const cfg = configs.get(cfgId);
-      if (!cfg) continue;
-      arm(cfg.publicKey, cfg.privateKey);
-      try {
-        await webpush.sendNotification(
-          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-          payload,
-          { TTL: 60 * 60 * 12, urgency: "high" },
-        );
-        delivered = true;
-        sent += 1;
-        if (sub.app_id !== cfgId) {
-          await sql
-            .query("update push_subs set app_id = $1 where endpoint = $2", [cfgId, sub.endpoint])
-            .catch(() => undefined);
-        }
-        break;
-      } catch (err) {
-        const status = (err as { statusCode?: number }).statusCode ?? 0;
-        subStatus = status;
-        if (status === 404 || status === 410) {
-          await sql.query("delete from push_subs where endpoint = $1", [sub.endpoint]).catch(() => undefined);
-          break;
-        }
-        if (status !== 400 && status !== 401 && status !== 403) {
-          break;
-        }
-      }
-    }
-    if (!delivered) {
+    const cfgId = ((sub.app_id ?? "").trim() || ROW) as "feitian" | "aurex";
+    const cfg = configs.get(cfgId);
+    if (!cfg) {
       failed += 1;
-      lastStatus = subStatus || lastStatus;
+      continue;
+    }
+    const brand = cfgId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
+    const payload = JSON.stringify({
+      title: cleanTitle,
+      body: cleanBody,
+      brand,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag: note.tag,
+      url: note.url || "/wallet/activity",
+    });
+    arm(cfg.publicKey, cfg.privateKey);
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        payload,
+        { TTL: 60 * 60 * 12, urgency: "high" },
+      );
+      sent += 1;
+    } catch (err) {
+      const status = (err as { statusCode?: number }).statusCode ?? 0;
+      lastStatus = status || lastStatus;
+      failed += 1;
+      if (status === 404 || status === 410) {
+        await sql.query("delete from push_subs where endpoint = $1", [sub.endpoint]).catch(() => undefined);
+      }
     }
   }
   return { devices: subs.length, sent, failed, lastStatus };
 }
 
-function normalizeRootEmail(raw: string): string {
-  return raw.trim().toLowerCase().replace(/--w\d+(?=@)/i, "");
+async function subsFor(emails: string[], strictAppId?: "feitian" | "aurex"): Promise<Sub[]> {
+  await ensureSchema();
+  const sql = await getSql();
+  const targets: { email: string; rootEmail: string; appId: "feitian" | "aurex" }[] = [];
+  for (const raw of emails) {
+    const appId = strictAppId || targetAppIdForEmail(raw);
+    const clean = canonicalWalletEmail(raw, appId);
+    if (!clean) continue;
+    targets.push({
+      email: clean,
+      rootEmail: normalizeRootEmail(clean),
+      appId,
+    });
+  }
+  if (!targets.length) return [];
+
+  const rows = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs");
+  return rows.filter((row) => {
+    const rowApp = ((row.app_id ?? "").trim() || targetAppIdForEmail(row.email ?? "")) as "feitian" | "aurex";
+    const re = canonicalWalletEmail(row.email ?? "", rowApp);
+    if (!re) return false;
+    const reRoot = normalizeRootEmail(re);
+    return targets.some((t) => t.appId === rowApp && (re === t.email || reRoot === t.rootEmail));
+  });
 }
 
-const SHARED_VAULT_EMAILS = new Set([
-  "amir.behi2333@gmail.com",
-  "akbarmousavi1356@gmail.com",
-  "feitian-k49@hardware.local",
-]);
-
-async function subsFor(emails: string[]) {
+async function enqueueWalletNotification(
+  emails: string[],
+  note: { title: string; body: string; tag: string },
+  strictAppId?: "feitian" | "aurex",
+) {
+  await ensureSchema();
   const sql = await getSql();
-  const want = new Set<string>();
-  let includeShared = false;
+  const cleanTitle = cleanNotificationText(note.title) || APP_BRAND_NAME;
+  const cleanBody = cleanNotificationText(note.body);
+  const now = Date.now();
+  const seen = new Set<string>();
+
   for (const raw of emails) {
-    const clean = raw.trim().toLowerCase();
+    const appId = strictAppId || targetAppIdForEmail(raw);
+    const clean = canonicalWalletEmail(raw, appId);
     if (!clean) continue;
-    want.add(clean);
-    want.add(normalizeRootEmail(clean));
-    if (SHARED_VAULT_EMAILS.has(clean)) includeShared = true;
+    const root = normalizeRootEmail(clean);
+    const key = `${appId}:${root}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const id = `${now}-${randomBytes(6).toString("hex")}`;
+    await sql
+      .query(
+        `insert into wallet_notifications (id, wallet_email, app_id, title, body, tag, created_at, delivered)
+         values ($1, $2, $3, $4, $5, $6, $7, false)`,
+        [id, root, appId, cleanTitle, cleanBody, note.tag, now],
+      )
+      .catch(() => undefined);
   }
-  if (includeShared) {
-    for (const s of SHARED_VAULT_EMAILS) want.add(s);
-  }
-  const rows = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs");
-  const matched = rows.filter((row) => {
-    const re = (row.email ?? "").trim().toLowerCase();
-    if (!re || re === "default") return true;
-    return want.has(re) || want.has(normalizeRootEmail(re));
-  });
-  return matched.length > 0 ? matched : rows;
 }
 
 async function broadcast(note: { title: string; body: string; tag: string; url?: string }) {
+  await ensureSchema();
   const sql = await getSql();
-  const subs = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs");
+  const subs = await sql.query<Sub>("select endpoint, p256dh, auth, email, app_id from push_subs where app_id = $1", [
+    ROW,
+  ]);
   return deliver(subs, note);
 }
 
@@ -291,32 +378,82 @@ export async function notifyMovement(input: {
 }) {
   await keys();
   const amount = formatAmount(input.amount);
-  const title = input.direction === "sent" ? `Sent ${amount} ${input.symbol}` : `Received ${amount} ${input.symbol}`;
+  const title =
+    input.direction === "sent" ? `Sent ${amount} ${input.symbol}` : `Received ${amount} ${input.symbol}`;
   const who = input.direction === "sent" ? "To" : "From";
-  const party = input.counterparty.includes("@") ? input.counterparty : shortAddress(input.counterparty, 8, 6);
-  const body = [input.usd > 0 ? formatUsdFull(input.usd) : "", `${who} ${party}`, input.network].filter(Boolean).join(" · ");
-  const tag = `feitian-${input.direction}-${input.hash || Date.now()}`;
-  const own = await deliver(await subsFor(input.emails), { title, body, tag, url: "/wallet/activity" });
-  const admin = ADMIN_ACCOUNT.email.toLowerCase();
-  const already = input.emails.some((email) => email.trim().toLowerCase() === admin);
-  if (already) return own;
-  const adminBody = [input.account, body].filter(Boolean).join(" · ");
-  const copy = await deliver(await subsFor([admin]), {
-    title,
-    body: adminBody,
-    tag: `${tag}-admin`,
-    url: "/wallet/activity",
-  });
-  return { devices: own.devices + copy.devices, sent: own.sent + copy.sent, failed: own.failed + copy.failed, lastStatus: own.lastStatus || copy.lastStatus };
+  const cleanCounterparty =
+    !input.counterparty || input.counterparty.includes("@")
+      ? "External Address"
+      : shortAddress(input.counterparty, 8, 6);
+  const body = [
+    input.usd > 0 ? formatUsdFull(input.usd) : "",
+    `${who} ${cleanCounterparty}`,
+    input.network,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const tag = `wallet-${input.direction}-${input.hash || Date.now()}`;
+  const targetEmails = Array.from(new Set(input.emails.map((e) => e.trim().toLowerCase()).filter(Boolean)));
+  if (!targetEmails.length) {
+    return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
+  }
+  await enqueueWalletNotification(targetEmails, { title, body, tag });
+  const matchedSubs = await subsFor(targetEmails);
+  return deliver(matchedSubs, { title, body, tag, url: "/wallet/activity" });
+}
+
+export async function sendUserNotice(targetEmail: string, title: string, body: string) {
+  await keys();
+  const cleanTarget = canonicalWalletEmail(targetEmail, ROW);
+  if (!cleanTarget) {
+    return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
+  }
+  const cleanTitle = cleanNotificationText(title.trim()) || APP_BRAND_NAME;
+  const cleanBody = cleanNotificationText(body.trim());
+  const tag = `feitian-user-note-${Date.now()}`;
+  await enqueueWalletNotification([cleanTarget], { title: cleanTitle, body: cleanBody, tag }, ROW);
+  const subs = await subsFor([cleanTarget], ROW);
+  return deliver(subs, { title: cleanTitle, body: cleanBody, tag, url: "/wallet" });
 }
 
 export async function sendCustomNotice(title: string, body: string) {
   await keys();
+  const cleanTitle = cleanNotificationText(title.trim()) || APP_BRAND_NAME;
+  const cleanBody = cleanNotificationText(body.trim());
+  const tag = `feitian-note-${Date.now()}`;
+  const sql = await getSql();
+  const hwRows = await sql
+    .query<{ wallet_email: string }>("select distinct wallet_email from hardware_keys")
+    .catch(() => [] as { wallet_email: string }[]);
+  const recipients = ["feitian-k49@hardware.local", ...hwRows.map((r) => r.wallet_email)];
+  await enqueueWalletNotification(recipients, { title: cleanTitle, body: cleanBody, tag }, ROW);
   return broadcast({
-    title: title.trim() || "FEITIAN LEDGER",
-    body: body.trim(),
-    tag: `feitian-note-${Date.now()}`,
+    title: cleanTitle,
+    body: cleanBody,
+    tag,
   });
+}
+
+export async function pollUserNotificationsServer(email: string) {
+  await ensureSchema();
+  const cleanEmail = canonicalWalletEmail(email, ROW);
+  if (!cleanEmail) return { items: [] as { id: string; title: string; body: string; tag: string; created_at: number }[] };
+  const rootEmail = normalizeRootEmail(cleanEmail);
+  const sql = await getSql();
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  const rows = await sql
+    .query<{ id: string; title: string; body: string; tag: string; created_at: number }>(
+      `update wallet_notifications
+       set delivered = true
+       where app_id = $1
+         and delivered = false
+         and created_at >= $2
+         and (lower(wallet_email) = $3 or lower(wallet_email) = $4)
+       returning id, title, body, tag, created_at`,
+      [ROW, cutoff, cleanEmail, rootEmail],
+    )
+    .catch(() => [] as { id: string; title: string; body: string; tag: string; created_at: number }[]);
+  return { items: rows };
 }
 
 export async function dispatchAlerts(force = false): Promise<{
@@ -329,7 +466,7 @@ export async function dispatchAlerts(force = false): Promise<{
 }> {
   await keys();
   const sql = await getSql();
-  const count = await sql.query<{ n: number }>("select count(*)::int as n from push_subs");
+  const count = await sql.query<{ n: number }>("select count(*)::int as n from push_subs where app_id = $1", [ROW]);
   const devices = Number(count[0]?.n ?? 0);
   if (!devices) return { price: false, balance: false, sent: 0, devices: 0, failed: 0, lastStatus: 0 };
 
@@ -366,15 +503,4 @@ export async function dispatchAlerts(force = false): Promise<{
     if (res.sent === 0) await release("last_balance_at");
   }
   return { price: sendPrice, balance: sendBalance, sent, devices, failed, lastStatus };
-}
-
-let bgSchedulerStarted = false;
-if (!bgSchedulerStarted && typeof setInterval === "function") {
-  bgSchedulerStarted = true;
-  const timer = setInterval(() => {
-    void dispatchAlerts(false).catch(() => undefined);
-  }, 5 * 60 * 1000);
-  if (typeof (timer as { unref?: () => void }).unref === "function") {
-    (timer as { unref: () => void }).unref();
-  }
 }

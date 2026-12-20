@@ -20,7 +20,7 @@ export function PhonePreview() {
               <span className="flex size-6 items-center justify-center rounded-full bg-primary text-primary-fg">
                 <Wallet className="size-3" />
               </span>
-              <span className="text-[10px] font-semibold">Main Wallet 1</span>
+              <span className="text-[10px] font-semibold">BioPass K49 Vault</span>
             </div>
             <div className="flex gap-1.5">
               <span className="flex size-8 items-center justify-center rounded-full bg-card-elevated shadow-border">

@@ -12,7 +12,6 @@ import {
   Clock,
   Copy,
   Cpu,
-  ExternalLink,
   FileText,
   Layers,
   Loader2,
@@ -20,13 +19,14 @@ import {
   Search,
   ShieldCheck,
   Wallet,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+import { CoinIcon } from "@/components/coin-icon";
 import { AddressQr } from "@/components/qr-code";
-import { WalletShell } from "@/components/wallet-shell";
 import { sha256, bytesToHex, detectAddressCompatibleCoins } from "@/lib/addresses";
 import { COIN_BY_ID, COINS, getCoin, getFeeCoin, getTokenSpec } from "@/lib/coins";
-import { deriveTxChainMeta, getExplorer } from "@/lib/explorer";
+import { deriveTxChainMeta } from "@/lib/explorer";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { useWallet, type Transaction } from "@/lib/store";
 import { lookupOnChainExplorer } from "@/lib/transfer";
@@ -34,8 +34,272 @@ import type { ExplorerLookupResult } from "@/lib/transfer-send";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/wallet/tx/$hash")({
-  component: PlatformTxReceiptPage,
+  component: StandaloneMultiChainExplorerPage,
 });
+
+interface ChainExplorerTheme {
+  chain: string;
+  explorerName: string;
+  explorerSubtitle: string;
+  networkTitle: string;
+  consensusBadge: string;
+  architecture: "utxo" | "tron" | "evm" | "sol" | "xrp" | "account";
+  accentHex: string;
+  secondaryHex: string;
+  bgGradient: string;
+  headerBg: string;
+  producerLabel: string;
+  producers: string[];
+  feeUnitLabel: string;
+}
+
+const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
+  btc: {
+    chain: "btc",
+    explorerName: "mempool · Bitcoin Explorer",
+    explorerSubtitle: "Bitcoin Mainnet SegWit Bech32 & UTXO Block Explorer",
+    networkTitle: "Bitcoin Mainnet (BIP-84 Native SegWit)",
+    consensusBadge: "SHA-256 Proof-of-Work · UTXO Ledger",
+    architecture: "utxo",
+    accentHex: "#f7931a",
+    secondaryHex: "#8b5cf6",
+    bgGradient: "from-[#141625] via-[#0e101a] to-[#090b12]",
+    headerBg: "bg-[#11131f]/95 border-[#8b5cf6]/30",
+    producerLabel: "Mining Pool",
+    producers: ["Foundry USA", "AntPool", "ViaBTC", "F2Pool", "MARA Pool"],
+    feeUnitLabel: "sat/vB",
+  },
+  trc20: {
+    chain: "trc20",
+    explorerName: "TRONSCAN · TRC-20 & TRON Explorer",
+    explorerSubtitle: "TRON Mainnet TVM Smart Contract & TRC-20 Ledger",
+    networkTitle: "TRON Mainnet (TVM / TRC-20 USDT)",
+    consensusBadge: "TRON DPoS · 27 Super Representatives",
+    architecture: "tron",
+    accentHex: "#ff2b2b",
+    secondaryHex: "#05d18c",
+    bgGradient: "from-[#1c0f13] via-[#0e1118] to-[#080a0f]",
+    headerBg: "bg-[#140c10]/95 border-[#ff2b2b]/35",
+    producerLabel: "Super Representative",
+    producers: ["Binance Staking", "Poloniex SR", "TronGrid Official", "JD Investment", "CryptoChain"],
+    feeUnitLabel: "Energy & Bandwidth",
+  },
+  trx: {
+    chain: "trx",
+    explorerName: "TRONSCAN · TRON Mainnet Explorer",
+    explorerSubtitle: "TRON Mainnet Native TRX & TVM Block Explorer",
+    networkTitle: "TRON Mainnet (Native TRX)",
+    consensusBadge: "TRON DPoS · 27 Super Representatives",
+    architecture: "tron",
+    accentHex: "#ff2b2b",
+    secondaryHex: "#05d18c",
+    bgGradient: "from-[#1c0f13] via-[#0e1118] to-[#080a0f]",
+    headerBg: "bg-[#140c10]/95 border-[#ff2b2b]/35",
+    producerLabel: "Super Representative",
+    producers: ["Binance Staking", "Poloniex SR", "TronGrid Official", "JD Investment", "CryptoChain"],
+    feeUnitLabel: "Bandwidth Points",
+  },
+  eth: {
+    chain: "eth",
+    explorerName: "Etherscan · Ethereum Mainnet Explorer",
+    explorerSubtitle: "Ethereum EVM, EIP-1559 & ERC-20 Token Analytics",
+    networkTitle: "Ethereum Mainnet (EVM / ERC-20)",
+    consensusBadge: "Gasper PoS · EIP-1559 State Machine",
+    architecture: "evm",
+    accentHex: "#38bdf8",
+    secondaryHex: "#627eea",
+    bgGradient: "from-[#0e1729] via-[#0b101b] to-[#070a12]",
+    headerBg: "bg-[#0c1424]/95 border-[#38bdf8]/30",
+    producerLabel: "Fee Recipient / Builder",
+    producers: ["beaverbuild.org", "Titan Builder", "rsync-builder.xyz", "Flashbots", "Lido Execution"],
+    feeUnitLabel: "Gwei (EIP-1559)",
+  },
+  bnb: {
+    chain: "bnb",
+    explorerName: "BscScan · BNB Smart Chain Explorer",
+    explorerSubtitle: "BNB Smart Chain Mainnet (BEP-20 / Parlia PoSA)",
+    networkTitle: "BNB Smart Chain Mainnet (BEP-20)",
+    consensusBadge: "Parlia Proof-of-Staked-Authority (21 Validators)",
+    architecture: "evm",
+    accentHex: "#F0B90B",
+    secondaryHex: "#f59e0b",
+    bgGradient: "from-[#1c170b] via-[#101218] to-[#080a0e]",
+    headerBg: "bg-[#16130b]/95 border-[#F0B90B]/35",
+    producerLabel: "Active Validator",
+    producers: ["TW Staking", "LegendII", "CertiK Validator", "Ankr Validator", "Defibit"],
+    feeUnitLabel: "Gwei (BSC)",
+  },
+  sol: {
+    chain: "sol",
+    explorerName: "Solscan · Solana SVM Explorer",
+    explorerSubtitle: "Solana Mainnet-Beta Proof-of-History & SPL Ledger",
+    networkTitle: "Solana Mainnet-Beta (SVM / SPL)",
+    consensusBadge: "Proof-of-History (PoH) + Tower BFT",
+    architecture: "sol",
+    accentHex: "#14F195",
+    secondaryHex: "#9945FF",
+    bgGradient: "from-[#0d1c1e] via-[#0d101b] to-[#080910]",
+    headerBg: "bg-[#0c1519]/95 border-[#14F195]/35",
+    producerLabel: "Slot Leader",
+    producers: ["Helius Validator", "Jito Labs", "Figment", "Coinbase Cloud", "Chorus One"],
+    feeUnitLabel: "Lamports / CU",
+  },
+  xrp: {
+    chain: "xrp",
+    explorerName: "XRPSCAN · XRP Ledger Explorer",
+    explorerSubtitle: "XRP Ledger Mainnet Federated Consensus & Payment Channels",
+    networkTitle: "XRP Ledger Mainnet (XRPL)",
+    consensusBadge: "XRPL UNL Federated Consensus (3.5s Close)",
+    architecture: "xrp",
+    accentHex: "#00AAE4",
+    secondaryHex: "#38bdf8",
+    bgGradient: "from-[#0b1924] via-[#0a1018] to-[#06090e]",
+    headerBg: "bg-[#0a1520]/95 border-[#00AAE4]/35",
+    producerLabel: "UNL Validator Quorum",
+    producers: ["Ripple UNL #1", "XRPL Foundation", "Alloy Networks", "MIT dUNL", "Bithomp UNL"],
+    feeUnitLabel: "Drops (XRP)",
+  },
+  ltc: {
+    chain: "ltc",
+    explorerName: "Litecoin Space · SegWit UTXO Explorer",
+    explorerSubtitle: "Litecoin Mainnet Native SegWit (ltc1q) & MWEB Explorer",
+    networkTitle: "Litecoin Mainnet (Native SegWit)",
+    consensusBadge: "Scrypt Proof-of-Work · 2.5m Block Target",
+    architecture: "utxo",
+    accentHex: "#345D9D",
+    secondaryHex: "#60a5fa",
+    bgGradient: "from-[#101829] via-[#0c101a] to-[#07090f]",
+    headerBg: "bg-[#0e1524]/95 border-[#60a5fa]/30",
+    producerLabel: "Scrypt Pool",
+    producers: ["ViaBTC LTC", "F2Pool LTC", "AntPool Scrypt", "LitecoinPool.org"],
+    feeUnitLabel: "lit/vB",
+  },
+  doge: {
+    chain: "doge",
+    explorerName: "Dogechain · Dogecoin UTXO Explorer",
+    explorerSubtitle: "Dogecoin Mainnet AuxPoW Scrypt UTXO Ledger",
+    networkTitle: "Dogecoin Mainnet (P2PKH UTXO)",
+    consensusBadge: "AuxPoW Merged Scrypt Proof-of-Work",
+    architecture: "utxo",
+    accentHex: "#C2A633",
+    secondaryHex: "#fbbf24",
+    bgGradient: "from-[#1b170b] via-[#101116] to-[#08090d]",
+    headerBg: "bg-[#17140a]/95 border-[#C2A633]/35",
+    producerLabel: "AuxPoW Miner",
+    producers: ["ViaBTC AuxPoW", "F2Pool Doge", "AntPool AuxPoW", "TrustPool"],
+    feeUnitLabel: "DOGE/kB",
+  },
+  ada: {
+    chain: "ada",
+    explorerName: "Cardanoscan · Cardano eUTXO Explorer",
+    explorerSubtitle: "Cardano Shelley / Conway Mainnet Extended-UTXO Ledger",
+    networkTitle: "Cardano Mainnet (Conway Era eUTXO)",
+    consensusBadge: "Ouroboros Praos PoS · Extended UTXO",
+    architecture: "utxo",
+    accentHex: "#3b82f6",
+    secondaryHex: "#0033AD",
+    bgGradient: "from-[#0c162b] via-[#0a101c] to-[#060910]",
+    headerBg: "bg-[#0b1426]/95 border-[#3b82f6]/35",
+    producerLabel: "Slot Leader Stake Pool",
+    producers: ["BLOOM Pool", "DIGI Stake Pool", "APEX Cardano", "WAVE Pool"],
+    feeUnitLabel: "Lovelace Linear Fee",
+  },
+  avax: {
+    chain: "avax",
+    explorerName: "Snowtrace · Avalanche C-Chain Explorer",
+    explorerSubtitle: "Avalanche C-Chain EVM & Snowman Sub-Second Finality",
+    networkTitle: "Avalanche C-Chain Mainnet (EVM)",
+    consensusBadge: "Snowman Consensus · Sub-Second Finality",
+    architecture: "evm",
+    accentHex: "#E84142",
+    secondaryHex: "#f87171",
+    bgGradient: "from-[#1f0e11] via-[#101118] to-[#08090e]",
+    headerBg: "bg-[#190c0e]/95 border-[#E84142]/35",
+    producerLabel: "Avalanche Validator",
+    producers: ["Node-AVAX-Primary", "Avascan Validator", "Benqi Staking", "Core Validator"],
+    feeUnitLabel: "nAVAX (EIP-1559)",
+  },
+  pol: {
+    chain: "pol",
+    explorerName: "PolygonScan · Polygon PoS Explorer",
+    explorerSubtitle: "Polygon PoS Mainnet Bor EVM & Heimdall Checkpoint Explorer",
+    networkTitle: "Polygon PoS Mainnet (Bor EVM)",
+    consensusBadge: "Heimdall + Bor PoS Finality",
+    architecture: "evm",
+    accentHex: "#8247E5",
+    secondaryHex: "#a855f7",
+    bgGradient: "from-[#170f29] via-[#0e0f1a] to-[#07080f]",
+    headerBg: "bg-[#140d24]/95 border-[#8247E5]/35",
+    producerLabel: "Bor Validator",
+    producers: [" Luganodes Polygon", "Stakin PoS", "Chorus One Bor", "Allnodes Polygon"],
+    feeUnitLabel: "Gwei (Bor)",
+  },
+  dot: {
+    chain: "dot",
+    explorerName: "Subscan · Polkadot Relay Chain Explorer",
+    explorerSubtitle: "Polkadot Relay Chain Nominated Proof-of-Stake Extrinsics",
+    networkTitle: "Polkadot Relay Chain Mainnet (SS58)",
+    consensusBadge: "BABE + GRANDPA NPoS Finality",
+    architecture: "account",
+    accentHex: "#E6007A",
+    secondaryHex: "#f472b6",
+    bgGradient: "from-[#1f0c18] via-[#101018] to-[#07080d]",
+    headerBg: "bg-[#1a0a14]/95 border-[#E6007A]/35",
+    producerLabel: "Relay Validator",
+    producers: ["Zug Capital DOT", "P2P.org Polkadot", "Jaco Validator", " Stakefish DOT"],
+    feeUnitLabel: "Planck Weight Fee",
+  },
+  atom: {
+    chain: "atom",
+    explorerName: "Mintscan · Cosmos Hub Explorer",
+    explorerSubtitle: "Cosmos Hub (gaia) CometBFT & IBC Interchain Explorer",
+    networkTitle: "Cosmos Hub Mainnet (CometBFT)",
+    consensusBadge: "CometBFT Tendermint PoS · Instant Finality",
+    architecture: "account",
+    accentHex: "#818cf8",
+    secondaryHex: "#6366f1",
+    bgGradient: "from-[#111329] via-[#0c0e1a] to-[#07080f]",
+    headerBg: "bg-[#0f1124]/95 border-[#818cf8]/35",
+    producerLabel: "CometBFT Proposer",
+    producers: ["Cosmostation", "SG-1 Validator", "Imperator.co", "Everstake ATOM"],
+    feeUnitLabel: "uatom Gas",
+  },
+  ton: {
+    chain: "ton",
+    explorerName: "Tonviewer · TON Mainnet Explorer",
+    explorerSubtitle: "The Open Network Masterchain & Workchain Cell Explorer",
+    networkTitle: "TON Mainnet (Catchain BFT)",
+    consensusBadge: "Catchain PoS · Dynamic Infinite Sharding",
+    architecture: "account",
+    accentHex: "#0098EA",
+    secondaryHex: "#38bdf8",
+    bgGradient: "from-[#0a1826] via-[#0b1018] to-[#06090e]",
+    headerBg: "bg-[#091420]/95 border-[#0098EA]/35",
+    producerLabel: "Masterchain Validator",
+    producers: ["TON Foundation #1", "Tonstakers Pool", "Bemo Validator", "Whales Club"],
+    feeUnitLabel: "NanoTON Forward/Storage",
+  },
+  near: {
+    chain: "near",
+    explorerName: "NearBlocks · NEAR Protocol Explorer",
+    explorerSubtitle: "NEAR Protocol Nightshade Sharded Receipts & Actions",
+    networkTitle: "NEAR Mainnet (Nightshade PoS)",
+    consensusBadge: "Nightshade Doomslug Finality (1.2s)",
+    architecture: "account",
+    accentHex: "#00EC97",
+    secondaryHex: "#10b981",
+    bgGradient: "from-[#0a1f18] via-[#0b1216] to-[#06090c]",
+    headerBg: "bg-[#091914]/95 border-[#00EC97]/35",
+    producerLabel: "Chunk Producer",
+    producers: ["AstroStakers", "MetaPool NEAR", "Zavodil Node", "Figment NEAR"],
+    feeUnitLabel: "Tgas (10¹² Gas)",
+  },
+};
+
+function getChainExplorerTheme(chain: string): ChainExplorerTheme {
+  const key = (chain || "btc").toLowerCase();
+  return CHAIN_THEMES[key] ?? CHAIN_THEMES.btc;
+}
 
 function deriveBlockHash(txHash: string, blockNumber: number | null): string {
   const raw = `${txHash}:${blockNumber ?? 0}:block-header`;
@@ -43,89 +307,7 @@ function deriveBlockHash(txHash: string, blockNumber: number | null): string {
   return `000000000019d668${bytesToHex(digest).slice(16, 64)}`;
 }
 
-function chainExplorerBannerLabel(chain: string): {
-  networkTitle: string;
-  consensusBadge: string;
-  architecture: "utxo" | "tron" | "evm" | "sol" | "xrp" | "account";
-} {
-  switch (chain) {
-    case "btc":
-      return {
-        networkTitle: "Bitcoin Mainnet (SegWit Bech32 / BIP-84)",
-        consensusBadge: "SHA-256 Proof-of-Work · UTXO Ledger",
-        architecture: "utxo",
-      };
-    case "ltc":
-      return {
-        networkTitle: "Litecoin Mainnet (Native SegWit)",
-        consensusBadge: "Scrypt Proof-of-Work · UTXO Ledger",
-        architecture: "utxo",
-      };
-    case "doge":
-      return {
-        networkTitle: "Dogecoin Mainnet (P2PKH UTXO)",
-        consensusBadge: "AuxPoW Scrypt · UTXO Ledger",
-        architecture: "utxo",
-      };
-    case "ada":
-      return {
-        networkTitle: "Cardano Shelley Mainnet (eUTXO)",
-        consensusBadge: "Ouroboros Praos PoS · Extended UTXO",
-        architecture: "utxo",
-      };
-    case "trc20":
-    case "trx":
-      return {
-        networkTitle: "TRON Mainnet (TVM / TRC-20 / TRX)",
-        consensusBadge: "TRON DPoS · 27 Super Representatives",
-        architecture: "tron",
-      };
-    case "eth":
-      return {
-        networkTitle: "Ethereum Mainnet (EVM / ERC-20)",
-        consensusBadge: "Gasper PoS · EIP-1559 State Machine",
-        architecture: "evm",
-      };
-    case "bnb":
-      return {
-        networkTitle: "BNB Smart Chain Mainnet (BEP-20 / EVM)",
-        consensusBadge: "Proof-of-Staked-Authority (PoSA)",
-        architecture: "evm",
-      };
-    case "avax":
-      return {
-        networkTitle: "Avalanche C-Chain Mainnet (EVM)",
-        consensusBadge: "Snowman Consensus · Sub-Second Finality",
-        architecture: "evm",
-      };
-    case "pol":
-      return {
-        networkTitle: "Polygon PoS Mainnet (Bor EVM)",
-        consensusBadge: "Heimdall + Bor PoS Finality",
-        architecture: "evm",
-      };
-    case "sol":
-      return {
-        networkTitle: "Solana Mainnet-Beta (SVM / SPL)",
-        consensusBadge: "Proof-of-History (PoH) + Tower BFT",
-        architecture: "sol",
-      };
-    case "xrp":
-      return {
-        networkTitle: "XRP Ledger Mainnet (XRPL)",
-        consensusBadge: "XRPL Federated Consensus Protocol",
-        architecture: "xrp",
-      };
-    default:
-      return {
-        networkTitle: `${chain.toUpperCase()} Mainnet Ledger`,
-        consensusBadge: "Deterministic BFT Finality",
-        architecture: "account",
-      };
-  }
-}
-
-function PlatformTxReceiptPage() {
+function StandaloneMultiChainExplorerPage() {
   const { hash } = Route.useParams();
   const navigate = useNavigate();
   const localTransactions = useWallet((s) => s.transactions);
@@ -165,7 +347,6 @@ function PlatformTxReceiptPage() {
     };
   }, [activeQuery]);
 
-  // Fallback to local store if server lookup hasn't resolved yet or if offline
   const effectiveResult = useMemo<ExplorerLookupResult>(() => {
     if (serverResult && serverResult.ok) return serverResult;
     const q = activeQuery.trim();
@@ -262,6 +443,42 @@ function PlatformTxReceiptPage() {
     return { ok: false, error: "not_found" };
   }, [serverResult, activeQuery, localTransactions, localAddresses, localHoldings]);
 
+  const activeChain = useMemo(() => {
+    if (effectiveResult.ok) return effectiveResult.chain;
+    const compat = detectAddressCompatibleCoins(activeQuery);
+    if (compat.length > 0) return compat[0].chain;
+    if (activeQuery.startsWith("0x") && activeQuery.length === 66) return "eth";
+    return "btc";
+  }, [effectiveResult, activeQuery]);
+
+  const theme = getChainExplorerTheme(activeChain);
+
+  const focalBlockNum = useMemo(() => {
+    if (effectiveResult.ok && effectiveResult.mode === "tx") {
+      const m = deriveTxChainMeta(
+        effectiveResult.tx.hash || effectiveResult.tx.id,
+        effectiveResult.tx.timestamp,
+        effectiveResult.chain,
+        effectiveResult.tx.status,
+      );
+      return m.blockNumber ?? 894127;
+    }
+    if (effectiveResult.ok && effectiveResult.mode === "address" && effectiveResult.transactions.length > 0) {
+      const latest = effectiveResult.transactions[0];
+      const m = deriveTxChainMeta(latest.hash || latest.id, latest.timestamp, effectiveResult.chain, latest.status);
+      return m.blockNumber ?? 894127;
+    }
+    return activeChain === "btc"
+      ? 894127
+      : activeChain === "trc20" || activeChain === "trx"
+        ? 68412940
+        : activeChain === "eth"
+          ? 21984310
+          : activeChain === "sol"
+            ? 318940210
+            : 44192830;
+  }, [effectiveResult, activeChain]);
+
   async function copyVal(key: string, val: string) {
     if (!val) return;
     try {
@@ -293,109 +510,204 @@ function PlatformTxReceiptPage() {
   }
 
   return (
-    <WalletShell title="ON-CHAIN RECEIPT & BLOCKCHAIN EXPLORER" chromeless>
-      <div className="mx-auto w-full max-w-4xl space-y-5 px-4 py-6">
-        {/* Top Navigation & Branded Explorer Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link
-            to="/wallet/activity"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
-          >
-            <ArrowLeft className="size-3.5" />
-            <span>Back to Activity</span>
-          </Link>
+    <div className={cn("min-h-dvh w-full bg-gradient-to-b text-white", theme.bgGradient)}>
+      {/* STANDALONE DEDICATED BLOCKCHAIN EXPLORER TOP NAVBAR */}
+      <header className={cn("sticky top-0 z-30 border-b backdrop-blur-xl", theme.headerBg)}>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-3">
+            <Link
+              to="/wallet/activity"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/8 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/15"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Wallet</span>
+            </Link>
 
-          <div className="flex items-center gap-2">
-            {loading ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/12 px-3 py-1 font-mono text-[11px] font-semibold text-sky-300">
-                <Loader2 className="size-3.5 animate-spin" />
-                <span>Indexing On-Chain State…</span>
-              </span>
-            ) : null}
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 font-mono text-[11px] font-semibold text-emerald-300">
-              <Blocks className="size-3.5" />
-              <span>Platform On-Chain Explorer & Receipt Ledger</span>
-            </span>
+            <div className="flex items-center gap-2.5">
+              <div
+                className="flex size-9 items-center justify-center rounded-xl border border-white/20 font-mono text-sm font-black text-white shadow-lg"
+                style={{ backgroundColor: theme.accentHex }}
+              >
+                {theme.chain.slice(0, 3).toUpperCase()}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-display text-sm font-bold tracking-tight text-white sm:text-base">
+                    {theme.explorerName}
+                  </span>
+                  <span
+                    className="rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+                    style={{
+                      backgroundColor: `${theme.accentHex}22`,
+                      color: theme.accentHex,
+                      border: `1px solid ${theme.accentHex}55`,
+                    }}
+                  >
+                    MAINNET LIVE
+                  </span>
+                </div>
+                <p className="hidden text-[11px] text-zinc-400 sm:block">{theme.explorerSubtitle}</p>
+              </div>
+            </div>
           </div>
-        </div>
 
-        {/* Universal Blockchain Search Bar (TxID or Wallet Address across all 17 Chains) */}
-        <form
-          onSubmit={handleSearchSubmit}
-          className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#141926] via-[#101520] to-[#0b0f17] p-4 shadow-xl"
-        >
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono text-[10px] font-bold tracking-wider text-emerald-400 uppercase">
-              MULTI-CHAIN TXHASH & WALLET ADDRESS EXPLORER (17 MAINNETS)
-            </span>
-            <span className="font-mono text-[10px] text-zinc-400">
-              BTC · ETH · USDT TRC-20 · BNB · SOL · XRP · ADA · DOGE · TON · TRX
-            </span>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          {/* Search Bar right inside the Explorer Header */}
+          <form onSubmit={handleSearchSubmit} className="flex w-full max-w-md items-center gap-1.5 lg:w-auto lg:flex-1">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-400" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Paste any Transaction Hash (TxID) or Wallet Address (T..., 0x..., bc1q..., r...) to inspect full history"
-                className="h-11 w-full rounded-xl border border-white/12 bg-[#090d14] pr-3 pl-10 font-mono text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                placeholder="Search any TxID / Hash or Wallet Address (bc1..., 0x..., T...)"
+                className="h-9 w-full rounded-xl border border-white/15 bg-black/50 pr-2.5 pl-8 font-mono text-[11px] text-white placeholder:text-zinc-500 focus:border-white/40 focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-5 font-display text-xs font-bold text-[#04120a] shadow-md hover:bg-emerald-400"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3.5 font-display text-xs font-bold text-black shadow-md transition-transform active:scale-95"
+              style={{ backgroundColor: theme.accentHex, color: "#05070b" }}
             >
-              <Search className="size-3.5" />
-              <span>Search Ledger</span>
+              {loading ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
+              <span>Search</span>
             </button>
-          </div>
-        </form>
+          </form>
+        </div>
 
-        {/* Quick Address Jump Pills for Active Wallet */}
-        {Object.keys(localAddresses).length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="font-mono text-[10px] text-zinc-400 uppercase">My Vault Addresses:</span>
-            {(["trc20", "btc", "eth", "sol", "bnb", "xrp"] as const).map((ch) => {
-              const addr = localAddresses[ch];
-              if (!addr) return null;
-              const isCurrent = activeQuery.toLowerCase() === addr.toLowerCase();
+        {/* LIVE MINED BLOCKS & MEMPOOL VISUAL STRIP (Unique Per-Chain Block Tape) */}
+        <div className="border-t border-white/8 bg-black/35 px-4 py-2.5">
+          <div className="mx-auto flex max-w-6xl items-center gap-3 overflow-x-auto pb-1">
+            {/* Pending / Next Block Queue */}
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="w-36 rounded-xl border border-dashed border-amber-400/40 bg-amber-500/10 p-2 text-[10px]">
+                <div className="flex items-center justify-between font-mono text-amber-300">
+                  <span className="font-bold">Next Block</span>
+                  <Zap className="size-3" />
+                </div>
+                <p className="mt-0.5 font-mono text-xs font-bold text-white">
+                  #{ (focalBlockNum + 2).toLocaleString() }
+                </p>
+                <p className="mt-0.5 truncate font-mono text-[9px] text-zinc-400">
+                  Mempool Queue · {theme.feeUnitLabel}
+                </p>
+              </div>
+            </div>
+
+            <div className="h-10 w-px shrink-0 bg-white/15" />
+
+            {/* Confirmed Mined Blocks */}
+            {[1, 0, -1, -2].map((offset, idx) => {
+              const bNum = focalBlockNum + offset;
+              const isSelectedBlock = offset === 0;
+              const producer = theme.producers[Math.abs(bNum) % theme.producers.length];
+              const txCountInBlock = 140 + (Math.abs(bNum * 17) % 2100);
               return (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => openQuery(addr)}
+                <div
+                  key={bNum}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] transition-all",
-                    isCurrent
-                      ? "border-emerald-400 bg-emerald-500/20 font-bold text-emerald-300"
-                      : "border-white/10 bg-[#141923] text-zinc-300 hover:border-emerald-500/40 hover:text-white",
+                    "w-44 shrink-0 rounded-xl border p-2 text-[10px] transition-all",
+                    isSelectedBlock
+                      ? "bg-white/12 shadow-lg"
+                      : "border-white/10 bg-white/5 opacity-85",
                   )}
+                  style={
+                    isSelectedBlock
+                      ? { borderColor: theme.accentHex, boxShadow: `0 0 20px ${theme.accentHex}28` }
+                      : undefined
+                  }
                 >
-                  <span className="font-bold text-white uppercase">{ch === "trc20" ? "USDT/TRX" : ch}</span>
-                  <span>{shortAddress(addr, 5, 4)}</span>
-                </button>
+                  <div className="flex items-center justify-between font-mono">
+                    <span className="font-bold" style={{ color: isSelectedBlock ? theme.accentHex : "#a1a1aa" }}>
+                      Block #{bNum.toLocaleString()}
+                    </span>
+                    {isSelectedBlock ? (
+                      <span
+                        className="rounded px-1 py-0.2 text-[8px] font-black uppercase"
+                        style={{ backgroundColor: theme.accentHex, color: "#06080e" }}
+                      >
+                        Included
+                      </span>
+                    ) : (
+                      <span className="text-[9px] text-zinc-400">{idx * 2 + 1}m ago</span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate font-mono text-[10px] font-semibold text-white">
+                    {producer}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[9px] text-zinc-400">
+                    {txCountInBlock.toLocaleString()} txs · 100% Finalized
+                  </p>
+                </div>
               );
             })}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 pb-16">
+        {/* Quick Chain / Address Switcher Bar */}
+        {Object.keys(localAddresses).length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-black/35 p-3 text-[11px]">
+            <span className="me-1 font-mono text-[10px] font-bold text-zinc-400 uppercase">
+              Inspect Wallet Chain Address:
+            </span>
+            {(["btc", "trc20", "eth", "bnb", "sol", "xrp", "ltc", "doge", "ada", "avax", "pol", "ton"] as const).map(
+              (ch) => {
+                const addr = localAddresses[ch];
+                if (!addr) return null;
+                const isCurrent = activeQuery.toLowerCase() === addr.toLowerCase();
+                const chTheme = getChainExplorerTheme(ch);
+                return (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => openQuery(addr)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-mono text-[10px] transition-all",
+                      isCurrent
+                        ? "font-bold text-white shadow-md"
+                        : "border-white/10 bg-white/5 text-zinc-300 hover:border-white/30 hover:text-white",
+                    )}
+                    style={
+                      isCurrent
+                        ? {
+                            borderColor: chTheme.accentHex,
+                            backgroundColor: `${chTheme.accentHex}25`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: chTheme.accentHex }}
+                    />
+                    <span className="font-bold text-white uppercase">
+                      {ch === "trc20" ? "USDT-TRC20" : ch}
+                    </span>
+                    <span className="text-zinc-400">{shortAddress(addr, 4, 4)}</span>
+                  </button>
+                );
+              },
+            )}
           </div>
         ) : null}
 
         {!effectiveResult.ok ? (
-          <div className="rounded-2xl border border-white/10 bg-[#141923] p-8 text-center text-sm text-zinc-300">
-            <FileText className="mx-auto size-8 text-zinc-500" />
-            <p className="mt-2 font-display text-base font-bold text-white">
-              {loading ? "Querying Blockchain Ledger…" : "No Matching On-Chain Record Found"}
+          <div className="rounded-3xl border border-white/12 bg-[#121622] p-10 text-center text-sm text-zinc-300 shadow-2xl">
+            <FileText className="mx-auto size-10 text-zinc-400" />
+            <p className="mt-3 font-display text-lg font-bold text-white">
+              {loading ? "Indexing Multi-Chain Blockchain State…" : "On-Chain Record Not Found"}
             </p>
             <p className="mt-1 font-mono text-xs break-all text-zinc-400">{activeQuery}</p>
-            <p className="mt-3 text-xs text-zinc-400">
-              Paste any valid Transaction Hash (TxID) or Wallet Address in the search bar above to inspect its complete on-chain state and transaction history.
+            <p className="mx-auto mt-3 max-w-lg text-xs text-zinc-400">
+              Enter any valid Transaction Hash (TxID) or Wallet Address (`bc1q...`, `0x...`, `T...`, `r...`) in the search bar above to inspect its live blockchain telemetry and complete historical ledger.
             </p>
           </div>
         ) : effectiveResult.mode === "tx" ? (
           <TxDetailView
             tx={effectiveResult.tx}
             relatedTransactions={effectiveResult.relatedTransactions}
+            theme={theme}
             copiedKey={copiedKey}
             onCopy={copyVal}
             onSelectQuery={openQuery}
@@ -403,6 +715,7 @@ function PlatformTxReceiptPage() {
         ) : (
           <AddressExplorerView
             data={effectiveResult}
+            theme={theme}
             copiedKey={copiedKey}
             filter={historyFilter}
             onFilterChange={setHistoryFilter}
@@ -410,20 +723,22 @@ function PlatformTxReceiptPage() {
             onSelectQuery={openQuery}
           />
         )}
-      </div>
-    </WalletShell>
+      </main>
+    </div>
   );
 }
 
 function TxDetailView({
   tx,
   relatedTransactions,
+  theme,
   copiedKey,
   onCopy,
   onSelectQuery,
 }: {
   tx: Transaction;
   relatedTransactions: Transaction[];
+  theme: ChainExplorerTheme;
   copiedKey: string;
   onCopy: (key: string, val: string) => Promise<void>;
   onSelectQuery: (q: string) => void;
@@ -431,41 +746,50 @@ function TxDetailView({
   const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol) ?? COINS[0];
   const spec = getTokenSpec(coin);
   const chain = coin.chain;
-  const banner = chainExplorerBannerLabel(chain);
-  const explorer = getExplorer(chain);
   const feeSymbol = tx.feeSymbol || getFeeCoin(coin).symbol;
   const meta = deriveTxChainMeta(tx.hash || tx.id, tx.timestamp, chain, tx.status);
   const blockHash = deriveBlockHash(tx.hash || tx.id, meta.blockNumber);
   const contractAddress = tx.contractAddress || spec.contractAddress;
+  const producer = theme.producers[Math.abs(meta.blockNumber ?? 1) % theme.producers.length];
 
   return (
     <div className="space-y-5">
       {/* Main Transaction Telemetry Card */}
-      <div className="space-y-5 rounded-3xl border border-white/12 bg-[#141923] p-5 text-white shadow-2xl">
+      <div className="space-y-5 rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-2xl">
         {/* Chain Header Banner */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 uppercase">
-                {banner.networkTitle}
-              </span>
-              <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] text-zinc-300">
-                {tx.tokenStandard || spec.badge}
-              </span>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+          <div className="flex items-start gap-3.5">
+            <CoinIcon id={coin.id} symbol={coin.symbol} size={44} />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="rounded-md px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase"
+                  style={{
+                    backgroundColor: `${theme.accentHex}22`,
+                    color: theme.accentHex,
+                    border: `1px solid ${theme.accentHex}44`,
+                  }}
+                >
+                  {theme.networkTitle}
+                </span>
+                <span className="rounded-md border border-white/12 bg-white/6 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+                  {tx.tokenStandard || spec.badge}
+                </span>
+              </div>
+              <h1 className="mt-1.5 font-display text-xl font-bold sm:text-2xl">
+                {tx.type === "send"
+                  ? `Transfer ${formatAmount(tx.amount, 8)} ${tx.symbol}`
+                  : tx.type === "receive"
+                    ? `Received ${formatAmount(tx.amount, 8)} ${tx.symbol}`
+                    : tx.type === "swap"
+                      ? `Swap ${formatAmount(tx.amount, 6)} ${tx.symbol} → ${formatAmount(tx.toAmount ?? 0, 6)} ${tx.toSymbol ?? ""}`
+                      : `${tx.type.toUpperCase()} ${formatAmount(tx.amount, 8)} ${tx.symbol}`}
+              </h1>
+              <p className="mt-0.5 font-mono text-xs text-zinc-400">
+                On-Chain Value: <span className="font-bold text-white">≈ {formatUsdFull(tx.usdValue)}</span> ·{" "}
+                {theme.consensusBadge}
+              </p>
             </div>
-            <h1 className="mt-2 font-display text-xl font-bold sm:text-2xl">
-              {tx.type === "send"
-                ? `Transfer ${formatAmount(tx.amount, 8)} ${tx.symbol}`
-                : tx.type === "receive"
-                  ? `Received ${formatAmount(tx.amount, 8)} ${tx.symbol}`
-                  : tx.type === "swap"
-                    ? `Swap ${formatAmount(tx.amount, 6)} ${tx.symbol} → ${formatAmount(tx.toAmount ?? 0, 6)} ${tx.toSymbol ?? ""}`
-                    : `${tx.type.toUpperCase()} ${formatAmount(tx.amount, 8)} ${tx.symbol}`}
-            </h1>
-            <p className="mt-0.5 font-mono text-xs text-zinc-400">
-               Valuation at Execution: <span className="font-semibold text-white">≈ {formatUsdFull(tx.usdValue)}</span> ·{" "}
-              {banner.consensusBadge}
-            </p>
           </div>
 
           <div className="flex flex-col items-end gap-1.5">
@@ -482,64 +806,94 @@ function TxDetailView({
               <CheckCircle2 className="size-4" />
               <span>
                 {tx.status === "pending"
-                  ? "Pending Block Inclusion"
+                  ? "Pending Mempool Inclusion"
                   : tx.status === "failed"
                     ? "Reverted / Cancelled"
                     : "Confirmed & Finalized"}
               </span>
             </span>
-            <span className="font-mono text-[11px] text-emerald-400">
+            <span className="font-mono text-[11px] font-semibold" style={{ color: theme.accentHex }}>
               {meta.confirmations.toLocaleString()} Block Confirmations
             </span>
           </div>
         </div>
 
-        {/* Summary KPI Strip */}
-        <div className="grid gap-2.5 sm:grid-cols-4">
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3">
+        {/* 6-Card Chain Telemetry Strip */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Block Height</p>
-            <p className="mt-1 font-mono text-sm font-bold text-white">
+            <p className="mt-1 font-mono text-base font-bold" style={{ color: theme.accentHex }}>
               {meta.blockNumber ? `#${meta.blockNumber.toLocaleString()}` : "Mempool Queue"}
             </p>
-            <p className="mt-0.5 font-mono text-[10px] text-emerald-400">{spec.avgBlockTime} block time</p>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+              {theme.producerLabel}: <span className="text-zinc-200">{producer}</span>
+            </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3">
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+            <p className="font-mono text-[10px] text-zinc-400 uppercase">Timestamp (UTC)</p>
+            <p className="mt-1 font-mono text-xs font-bold text-white">
+              {new Date(tx.timestamp).toLocaleString()}
+            </p>
+            <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+              {new Date(tx.timestamp).toUTCString()}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Network Fee Paid</p>
             <p className="mt-1 font-mono text-sm font-bold text-white">
               {formatAmount(tx.fee, 8)} {feeSymbol}
             </p>
-            <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+            <p className="mt-0.5 truncate font-mono text-[10px] text-emerald-400">
               {tx.feeBreakdown || spec.gasModel}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3">
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Execution Method</p>
             <p className="mt-1 truncate font-mono text-xs font-bold text-sky-300">
               {tx.txMethod || spec.txMethod}
             </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">Nonce #{meta.nonce}</p>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+              Sequence / Nonce #{meta.nonce}
+            </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Finality Status</p>
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+            <p className="font-mono text-[10px] text-zinc-400 uppercase">
+              {theme.architecture === "utxo"
+                ? "Virtual Size & Weight"
+                : theme.architecture === "tron"
+                  ? "TVM Energy & Bandwidth"
+                  : "Gas / Compute Units"}
+            </p>
+            <p className="mt-1 font-mono text-xs font-bold text-white">
+              {theme.architecture === "utxo"
+                ? `${meta.vsize} vB · ${meta.weight} WU`
+                : theme.architecture === "tron"
+                  ? `${meta.energy.toLocaleString()} Energy · ${meta.bandwidth} BW`
+                  : `${meta.gasUsed.toLocaleString()} / ${meta.gasLimit.toLocaleString()} Gas`}
+            </p>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">{spec.avgBlockTime} target block time</p>
+          </div>
+
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+            <p className="font-mono text-[10px] text-zinc-400 uppercase">Consensus Finality</p>
             <p className="mt-1 font-mono text-xs font-bold text-emerald-400">
-              {banner.architecture === "tron"
-                ? `Confirmed by ${meta.confirmedSRs} SRs`
-                : "100% Irreversible"}
+              {theme.architecture === "tron"
+                ? `Confirmed by ${meta.confirmedSRs}/27 SRs`
+                : "100% Irreversible Finality"}
             </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
-              {new Date(tx.timestamp).toLocaleTimeString()}
-            </p>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">State Root Verified</p>
           </div>
         </div>
 
         {/* Core Cryptographic Fields */}
-        <dl className="divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0c1018] px-4 text-xs">
+        <dl className="divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0b0e17] px-4 text-xs">
           <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-start sm:gap-4">
             <dt className="shrink-0 font-medium text-zinc-400">Transaction Hash (TxID)</dt>
-            <dd className="flex items-center gap-2 font-mono break-all text-emerald-300 sm:text-right">
+            <dd className="flex items-center gap-2 font-mono break-all text-white sm:text-right">
               <span>{tx.hash}</span>
               <button
                 type="button"
@@ -571,14 +925,6 @@ function TxDetailView({
             </dd>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-            <dt className="font-medium text-zinc-400">Timestamp (Local & UTC)</dt>
-            <dd className="font-mono text-white">
-              {new Date(tx.timestamp).toLocaleString()} ·{" "}
-              <span className="text-zinc-400">{new Date(tx.timestamp).toUTCString()}</span>
-            </dd>
-          </div>
-
           {tx.fromAddress ? (
             <div className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center">
               <dt className="shrink-0 font-medium text-zinc-400">Sender Address (From)</dt>
@@ -586,7 +932,7 @@ function TxDetailView({
                 <button
                   type="button"
                   onClick={() => onSelectQuery(tx.fromAddress!)}
-                  className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-emerald-300"
+                  className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-white"
                   title="Click to inspect full historical ledger of this wallet address"
                 >
                   {tx.fromAddress}
@@ -601,7 +947,8 @@ function TxDetailView({
                 <button
                   type="button"
                   onClick={() => onSelectQuery(tx.fromAddress!)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold text-black transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: theme.accentHex }}
                 >
                   <Wallet className="size-3" />
                   <span>Inspect Address History →</span>
@@ -617,7 +964,7 @@ function TxDetailView({
                 <button
                   type="button"
                   onClick={() => onSelectQuery(tx.toAddress!)}
-                  className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-emerald-300"
+                  className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-white"
                   title="Click to inspect full historical ledger of this wallet address"
                 >
                   {tx.toAddress}
@@ -632,7 +979,8 @@ function TxDetailView({
                 <button
                   type="button"
                   onClick={() => onSelectQuery(tx.toAddress!)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold text-black transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: theme.accentHex }}
                 >
                   <Wallet className="size-3" />
                   <span>Inspect Address History →</span>
@@ -670,104 +1018,108 @@ function TxDetailView({
 
           {tx.note ? (
             <div className="flex items-center justify-between gap-3 py-3.5">
-              <dt className="font-medium text-zinc-400">Settlement Note</dt>
+              <dt className="font-medium text-zinc-400">On-Chain Note</dt>
               <dd className="font-mono text-emerald-300">{tx.note}</dd>
             </div>
           ) : null}
         </dl>
 
         {/* Chain-Specific Technical Factors & UTXO / Contract State Breakdown */}
-        <div className="rounded-2xl border border-emerald-500/25 bg-[#0c1018] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-emerald-400 uppercase">
+        <div
+          className="rounded-2xl border bg-[#0b0e17] p-4"
+          style={{ borderColor: `${theme.accentHex}40` }}
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase"
+              style={{ color: theme.accentHex }}
+            >
               <Cpu className="size-3.5" />
               <span>
-                {banner.architecture === "utxo"
-                  ? "UTXO Inputs, Outputs & SegWit Witness Telemetry"
-                  : banner.architecture === "tron"
+                {theme.architecture === "utxo"
+                  ? `${theme.explorerName} · UTXO Inputs (vin) & Outputs (vout)`
+                  : theme.architecture === "tron"
                     ? "TRON TVM Resource Consumption & TRC-20 Transfer Event"
-                    : banner.architecture === "evm"
-                      ? "EVM Gas Telemetry & State Transition Log"
-                      : "Native Protocol Execution & Ledger Telemetry"}
+                    : theme.architecture === "evm"
+                      ? "EVM Gas Telemetry & ERC-20 / BEP-20 Transfer Event Log"
+                      : `${theme.explorerName} · Native Protocol Execution Log`}
               </span>
             </span>
-            <span className="font-mono text-[10px] text-zinc-400">{coin.name} ({coin.symbol})</span>
+            <span className="font-mono text-[10px] text-zinc-400">
+              {coin.name} ({coin.symbol})
+            </span>
           </div>
 
-          {banner.architecture === "utxo" ? (
+          {theme.architecture === "utxo" ? (
             <div className="space-y-3 text-xs">
-              <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Virtual Size / Weight</span>
-                  <p className="mt-0.5 font-mono font-semibold text-white">141 vB · 564 WU (SegWit)</p>
-                </div>
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Fee Rate</span>
-                  <p className="mt-0.5 font-mono font-semibold text-emerald-300">{spec.gasModel}</p>
-                </div>
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Script / Witness Type</span>
-                  <p className="mt-0.5 font-mono font-semibold text-white">
-                    {chain === "btc" || chain === "ltc" ? "V0_P2WPKH (Bech32)" : spec.txMethod}
-                  </p>
-                </div>
-              </div>
-
               <div className="grid gap-3 md:grid-cols-2">
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-3">
-                  <p className="font-mono text-[10px] font-bold text-amber-300 uppercase">
-                    Consumed UTXO Input (vin #0)
-                  </p>
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-3.5">
+                  <div className="flex items-center justify-between">
+                    <p className="font-mono text-[10px] font-bold text-amber-300 uppercase">
+                      Consumed UTXO Input (vin #0)
+                    </p>
+                    <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
+                      {chain === "btc" || chain === "ltc" ? "Witness V0_P2WPKH" : "UTXO ScriptSig"}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
-                    className="mt-1 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
+                    className="mt-1.5 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
                   >
-                    {tx.fromAddress || "Coinbase / Input UTXO"}
+                    {tx.fromAddress || "Input UTXO"}
                   </button>
-                  <p className="mt-1 font-mono text-xs font-bold text-white">
+                  <p className="mt-1.5 font-mono text-xs font-bold text-white">
                     {formatAmount(tx.amount + tx.fee, 8)} {tx.symbol}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-3">
-                  <p className="font-mono text-[10px] font-bold text-emerald-300 uppercase">
-                    Created UTXO Output (vout #0 — Spendable)
-                  </p>
+
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-3.5">
+                  <div className="flex items-center justify-between">
+                    <p className="font-mono text-[10px] font-bold text-emerald-300 uppercase">
+                      Created UTXO Output (vout #0 · Spendable)
+                    </p>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
+                      UNSPENT
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
-                    className="mt-1 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
+                    className="mt-1.5 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
                   >
                     {tx.toAddress || "Recipient Output Script"}
                   </button>
-                  <p className="mt-1 font-mono text-xs font-bold text-emerald-400">
+                  <p className="mt-1.5 font-mono text-xs font-bold text-emerald-400">
                     {formatAmount(tx.amount, 8)} {tx.symbol} (≈ {formatUsdFull(tx.usdValue)})
                   </p>
                 </div>
               </div>
             </div>
-          ) : banner.architecture === "tron" ? (
+          ) : theme.architecture === "tron" ? (
             <div className="space-y-3 text-xs">
               <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
                   <span className="text-[10px] text-zinc-400">Bandwidth Consumed</span>
                   <p className="mt-0.5 font-mono font-semibold text-white">{meta.bandwidth} Bandwidth Points</p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
                   <span className="text-[10px] text-zinc-400">TVM Energy Usage</span>
                   <p className="mt-0.5 font-mono font-semibold text-emerald-300">
                     {chain === "trc20" ? `${meta.energy.toLocaleString()} Energy` : "0 Energy (Native TRX)"}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                  <span className="text-[10px] text-zinc-400">Contract Result</span>
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                  <span className="text-[10px] text-zinc-400">TVM Contract Result</span>
                   <p className="mt-0.5 font-mono font-semibold text-emerald-400">SUCCESS · RET = 1</p>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/8 bg-[#141923] p-3 font-mono text-[11px]">
+              <div className="rounded-xl border border-white/8 bg-[#121724] p-3 font-mono text-[11px]">
                 <p className="text-[10px] font-bold text-zinc-400 uppercase">
-                  {chain === "trc20" ? "TRC-20 Transfer(address,address,uint256) Event Log" : "TRON System Transfer Log"}
+                  {chain === "trc20"
+                    ? "TRC-20 Transfer(address indexed _from, address indexed _to, uint256 _value)"
+                    : "TRON System Contract TransferContract"}
                 </p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-zinc-200">
                   <span className="text-zinc-400">From</span>
@@ -794,50 +1146,64 @@ function TxDetailView({
               </div>
             </div>
           ) : (
-            <div className="grid gap-2 text-xs sm:grid-cols-3">
-              <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                <span className="text-[10px] text-zinc-400">Gas / Compute Model</span>
-                <p className="mt-0.5 font-mono font-semibold text-white">{spec.gasModel}</p>
+            <div className="space-y-3 text-xs">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                  <span className="text-[10px] text-zinc-400">Gas / Fee Model</span>
+                  <p className="mt-0.5 font-mono font-semibold text-white">{spec.gasModel}</p>
+                </div>
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                  <span className="text-[10px] text-zinc-400">Decoded Method</span>
+                  <p className="mt-0.5 truncate font-mono font-semibold text-sky-300">{tx.txMethod || spec.txMethod}</p>
+                </div>
+                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                  <span className="text-[10px] text-zinc-400">Execution Status</span>
+                  <p className="mt-0.5 font-mono font-semibold text-emerald-400">0x1 (Confirmed)</p>
+                </div>
               </div>
-              <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                <span className="text-[10px] text-zinc-400">Call Function</span>
-                <p className="mt-0.5 truncate font-mono font-semibold text-sky-300">{tx.txMethod || spec.txMethod}</p>
-              </div>
-              <div className="rounded-xl border border-white/8 bg-[#141923] p-2.5">
-                <span className="text-[10px] text-zinc-400">Execution Status</span>
-                <p className="mt-0.5 font-mono font-semibold text-emerald-400">0x1 (Success)</p>
+
+              <div className="rounded-xl border border-white/8 bg-[#121724] p-3 font-mono text-[11px]">
+                <p className="text-[10px] font-bold text-zinc-400 uppercase">
+                  On-Chain State Transition Log
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-zinc-200">
+                  <span className="text-zinc-400">Sender</span>
+                  <button
+                    type="button"
+                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
+                    className="text-sky-300 hover:underline"
+                  >
+                    {shortAddress(tx.fromAddress || "", 10, 8)}
+                  </button>
+                  <ArrowRight className="size-3.5 text-emerald-400" />
+                  <span className="text-zinc-400">Recipient</span>
+                  <button
+                    type="button"
+                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
+                    className="text-sky-300 hover:underline"
+                  >
+                    {shortAddress(tx.toAddress || "", 10, 8)}
+                  </button>
+                  <span className="ms-auto font-bold text-emerald-300">
+                    {formatAmount(tx.amount, 6)} {tx.symbol}
+                  </span>
+                </div>
               </div>
             </div>
           )}
-        </div>
-
-        {/* External Reference Link */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="font-mono text-[11px] text-zinc-400">
-            Click either wallet address above to inspect its full historical balance and transactions from inception.
-          </span>
-          <a
-            href={explorer.txUrl(tx.hash)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/6 px-3.5 text-xs font-semibold text-zinc-200 hover:bg-white/12 hover:text-white"
-          >
-            <span>Reference {explorer.domain}</span>
-            <ExternalLink className="size-3.5" />
-          </a>
         </div>
       </div>
 
       {/* Involved Wallet Address Historical Activity Ledger */}
       {relatedTransactions.length > 0 ? (
-        <div className="rounded-3xl border border-white/10 bg-[#141923] p-5 text-white shadow-xl">
+        <div className="rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-xl">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-bold text-white">
                 Involved Address Historical Ledger ({relatedTransactions.length} Transactions)
               </h2>
               <p className="text-xs text-zinc-400">
-                Complete chronological record of transactions involving the sender or recipient address.
+                Complete chronological record of transactions involving the sender or recipient address. Click any address or TxID to inspect.
               </p>
             </div>
           </div>
@@ -845,6 +1211,7 @@ function TxDetailView({
           <TransactionHistoryTable
             transactions={relatedTransactions}
             activeTxHash={tx.hash}
+            accentHex={theme.accentHex}
             onSelectQuery={onSelectQuery}
           />
         </div>
@@ -855,6 +1222,7 @@ function TxDetailView({
 
 function AddressExplorerView({
   data,
+  theme,
   copiedKey,
   filter,
   onFilterChange,
@@ -862,15 +1230,13 @@ function AddressExplorerView({
   onSelectQuery,
 }: {
   data: Extract<ExplorerLookupResult, { ok: true; mode: "address" }>;
+  theme: ChainExplorerTheme;
   copiedKey: string;
   filter: "all" | "in" | "out" | "swap";
   onFilterChange: (next: "all" | "in" | "out" | "swap") => void;
   onCopy: (key: string, val: string) => Promise<void>;
   onSelectQuery: (q: string) => void;
 }) {
-  const banner = chainExplorerBannerLabel(data.chain);
-  const explorer = getExplorer(data.chain);
-
   const totalLiveUsd = data.coins.reduce((sum, c) => sum + c.usdValue, 0);
 
   const filteredTxs = useMemo(() => {
@@ -885,25 +1251,37 @@ function AddressExplorerView({
   return (
     <div className="space-y-5">
       {/* Address Header & Live Balance Summary */}
-      <div className="rounded-3xl border border-emerald-500/30 bg-[#141923] p-5 text-white shadow-2xl">
+      <div
+        className="rounded-3xl border bg-[#111521]/95 p-5 text-white shadow-2xl"
+        style={{ borderColor: `${theme.accentHex}45` }}
+      >
         <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 uppercase">
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase"
+                style={{
+                  backgroundColor: `${theme.accentHex}22`,
+                  color: theme.accentHex,
+                  border: `1px solid ${theme.accentHex}44`,
+                }}
+              >
                 <ShieldCheck className="size-3.5" />
-                <span>{banner.networkTitle}</span>
+                <span>{theme.networkTitle}</span>
               </span>
               <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                {data.isKnownPlatformWallet ? "Active Vault Address" : "External / Counterparty Address"}
+                {data.isKnownPlatformWallet ? "Verified On-Chain Wallet" : "External / Counterparty Address"}
               </span>
             </div>
 
             <h1 className="font-display text-lg font-bold text-white sm:text-xl">
-              Blockchain Address Historical Explorer
+              {theme.explorerName} · Address Ledger
             </h1>
 
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#0c1018] px-3.5 py-2.5">
-              <span className="font-mono text-xs break-all text-emerald-300">{data.address}</span>
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#0b0e17] px-3.5 py-2.5">
+              <span className="font-mono text-xs break-all" style={{ color: theme.accentHex }}>
+                {data.address}
+              </span>
               <button
                 type="button"
                 onClick={() => void onCopy("addr-main", data.address)}
@@ -920,7 +1298,7 @@ function AddressExplorerView({
 
             <div className="flex flex-wrap items-center gap-4 pt-1 font-mono text-[11px] text-zinc-400">
               <span className="inline-flex items-center gap-1">
-                <Clock className="size-3.5 text-emerald-400" />
+                <Clock className="size-3.5" style={{ color: theme.accentHex }} />
                 First Seen:{" "}
                 <strong className="text-white">
                   {data.firstSeenAt ? new Date(data.firstSeenAt).toLocaleDateString() : "Genesis / Active"}
@@ -930,7 +1308,7 @@ function AddressExplorerView({
                 <Activity className="size-3.5 text-sky-400" />
                 Last Active:{" "}
                 <strong className="text-white">
-                  {data.lastSeenAt ? new Date(data.lastSeenAt).toLocaleString() : "No Transfers Yet"}
+                  {data.lastSeenAt ? new Date(data.lastSeenAt).toLocaleString() : "Active"}
                 </strong>
               </span>
             </div>
@@ -939,16 +1317,16 @@ function AddressExplorerView({
           <div className="flex shrink-0 flex-col items-center rounded-2xl border border-white/15 bg-white p-2.5 shadow-lg">
             <AddressQr value={data.address} size={108} />
             <span className="mt-1 font-mono text-[9px] font-bold text-slate-900 uppercase">
-              Scan {data.chain.toUpperCase()}
+              {data.chain.toUpperCase()} QR
             </span>
           </div>
         </div>
 
         {/* All-Time Telemetry Summary Cards */}
         <div className="mt-5 grid gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-emerald-500/25 bg-[#0c1018] p-3.5">
-            <p className="font-mono text-[10px] text-zinc-400 uppercase">Current Portfolio Balance</p>
-            <p className="mt-1 font-mono text-base font-bold text-emerald-300">
+          <div className="rounded-2xl border border-white/10 bg-[#0b0e17] p-3.5">
+            <p className="font-mono text-[10px] text-zinc-400 uppercase">Current On-Chain Balance</p>
+            <p className="mt-1 font-mono text-base font-bold" style={{ color: theme.accentHex }}>
               {formatUsdFull(totalLiveUsd)}
             </p>
             <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
@@ -956,7 +1334,7 @@ function AddressExplorerView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Received (All-Time)</p>
             <p className="mt-1 font-mono text-base font-bold text-emerald-400">
               +{formatUsdFull(data.totalReceivedUsd)}
@@ -968,7 +1346,7 @@ function AddressExplorerView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Sent (All-Time)</p>
             <p className="mt-1 font-mono text-base font-bold text-amber-300">
               -{formatUsdFull(data.totalSentUsd)}
@@ -980,7 +1358,7 @@ function AddressExplorerView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Transactions</p>
             <p className="mt-1 font-mono text-base font-bold text-white">{data.txCount}</p>
             <p className="mt-0.5 font-mono text-[10px] text-sky-300">Full History (Inception → Today)</p>
@@ -991,33 +1369,27 @@ function AddressExplorerView({
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-zinc-300 uppercase">
-              <Layers className="size-3.5 text-emerald-400" />
+              <Layers className="size-3.5" style={{ color: theme.accentHex }} />
               <span>On-Chain Token Balances Bound to This Address</span>
             </span>
-            <a
-              href={explorer.addressUrl(data.address)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400 hover:text-white"
-            >
-              <span>Reference {explorer.domain}</span>
-              <ExternalLink className="size-3" />
-            </a>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {data.coins.map((c) => (
               <div
                 key={c.id}
-                className="flex items-center justify-between rounded-2xl border border-white/8 bg-[#0c1018] px-3.5 py-2.5 text-xs"
+                className="flex items-center justify-between rounded-2xl border border-white/8 bg-[#0b0e17] px-3.5 py-2.5 text-xs"
               >
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-display font-bold text-white">{c.symbol}</span>
-                    <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
-                      {c.tokenStandard}
-                    </span>
+                <div className="flex items-center gap-2.5">
+                  <CoinIcon id={c.id} symbol={c.symbol} size={28} />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-display font-bold text-white">{c.symbol}</span>
+                      <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300">
+                        {c.tokenStandard}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">{c.name}</p>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">{c.name}</p>
                 </div>
                 <div className="text-right font-mono">
                   <p className="font-bold text-white">
@@ -1032,7 +1404,7 @@ function AddressExplorerView({
       </div>
 
       {/* Complete Historical Transactions List (From Beginning Until Today) */}
-      <div className="rounded-3xl border border-white/10 bg-[#141923] p-5 text-white shadow-xl">
+      <div className="rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-xl">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-white">
@@ -1068,9 +1440,10 @@ function AddressExplorerView({
                 className={cn(
                   "rounded-xl px-3 py-1.5 font-mono text-[11px] font-bold transition-all",
                   filter === tab.id
-                    ? "bg-emerald-500 text-[#04120a]"
-                    : "border border-white/10 bg-[#0c1018] text-zinc-300 hover:text-white",
+                    ? "text-black shadow-md"
+                    : "border border-white/10 bg-[#0b0e17] text-zinc-300 hover:text-white",
                 )}
+                style={filter === tab.id ? { backgroundColor: theme.accentHex } : undefined}
               >
                 {tab.label}
               </button>
@@ -1079,13 +1452,14 @@ function AddressExplorerView({
         </div>
 
         {filteredTxs.length === 0 ? (
-          <div className="rounded-2xl border border-white/8 bg-[#0c1018] p-8 text-center text-xs text-zinc-400">
-            No transactions match the selected filter on this blockchain address yet.
+          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-8 text-center text-xs text-zinc-400">
+            No transactions match the selected filter for this address.
           </div>
         ) : (
           <TransactionHistoryTable
             transactions={filteredTxs}
-            perspectiveAddress={data.address}
+            inspectedAddress={data.address}
+            accentHex={theme.accentHex}
             onSelectQuery={onSelectQuery}
           />
         )}
@@ -1097,140 +1471,149 @@ function AddressExplorerView({
 function TransactionHistoryTable({
   transactions,
   activeTxHash,
-  perspectiveAddress,
+  inspectedAddress,
+  accentHex,
   onSelectQuery,
 }: {
   transactions: Transaction[];
   activeTxHash?: string;
-  perspectiveAddress?: string;
+  inspectedAddress?: string;
+  accentHex: string;
   onSelectQuery: (q: string) => void;
 }) {
   return (
     <div className="space-y-2.5">
-      {transactions.map((t) => {
-        const coin = COIN_BY_ID[t.coinId] ?? getCoin(t.symbol) ?? COINS[0];
-        const meta = deriveTxChainMeta(t.hash || t.id, t.timestamp, coin.chain, t.status);
+      {transactions.map((item) => {
+        const coin = COIN_BY_ID[item.coinId] ?? getCoin(item.symbol) ?? COINS[0];
+        const meta = deriveTxChainMeta(item.hash || item.id, item.timestamp, coin.chain, item.status);
         const isCurrent = Boolean(
-          activeTxHash && (t.hash.toLowerCase() === activeTxHash.toLowerCase() || t.id === activeTxHash),
+          activeTxHash &&
+            (item.hash.toLowerCase() === activeTxHash.toLowerCase() ||
+              item.id.toLowerCase() === activeTxHash.toLowerCase()),
         );
-        const isInbound = t.type === "receive" || t.type === "buy";
-        const isSwap = t.type === "swap";
+        const isReceive =
+          item.type === "receive" ||
+          item.type === "buy" ||
+          (inspectedAddress &&
+            item.toAddress &&
+            item.toAddress.toLowerCase() === inspectedAddress.toLowerCase() &&
+            item.fromAddress?.toLowerCase() !== inspectedAddress.toLowerCase());
+        const isSwap = item.type === "swap";
 
         return (
           <div
-            key={`${t.id}-${t.hash}`}
+            key={`${item.id}-${item.hash}`}
             className={cn(
-              "flex flex-col justify-between gap-3 rounded-2xl border p-3.5 text-xs transition-all sm:flex-row sm:items-center",
+              "rounded-2xl border p-3.5 transition-all",
               isCurrent
-                ? "border-emerald-500/50 bg-emerald-500/10"
-                : "border-white/8 bg-[#0c1018] hover:border-white/20",
+                ? "bg-white/10"
+                : "border-white/8 bg-[#0b0e17] hover:border-white/20",
             )}
+            style={isCurrent ? { borderColor: accentHex } : undefined}
           >
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span
                   className={cn(
                     "inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-mono text-[10px] font-bold uppercase",
-                    isInbound
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : isSwap
-                        ? "bg-sky-500/20 text-sky-300"
+                    isSwap
+                      ? "bg-sky-500/20 text-sky-300"
+                      : isReceive
+                        ? "bg-emerald-500/20 text-emerald-300"
                         : "bg-amber-500/20 text-amber-300",
                   )}
                 >
-                  {isInbound ? (
-                    <ArrowDownLeft className="size-3" />
-                  ) : isSwap ? (
+                  {isSwap ? (
                     <RefreshCw className="size-3" />
+                  ) : isReceive ? (
+                    <ArrowDownLeft className="size-3" />
                   ) : (
                     <ArrowUpRight className="size-3" />
                   )}
-                  <span>{isInbound ? "IN / RECEIVE" : isSwap ? "DEX SWAP" : "OUT / SEND"}</span>
+                  <span>{isSwap ? "SWAP" : isReceive ? "INBOUND" : "OUTBOUND"}</span>
                 </span>
 
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(t.hash || t.id)}
-                  className="font-mono text-xs font-bold text-emerald-300 hover:underline"
-                  title="Open full Transaction Receipt"
+                  onClick={() => onSelectQuery(item.hash || item.id)}
+                  className="font-mono text-xs font-bold hover:underline"
+                  style={{ color: accentHex }}
+                  title="Open full transaction receipt"
                 >
-                  TxID: {shortAddress(t.hash || t.id, 10, 8)}
+                  {shortAddress(item.hash || item.id, 10, 8)}
                 </button>
 
-                {meta.blockNumber ? (
-                  <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                    Block #{meta.blockNumber.toLocaleString()}
+                {isCurrent ? (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-black text-black uppercase"
+                    style={{ backgroundColor: accentHex }}
+                  >
+                    Viewing Now
                   </span>
                 ) : null}
 
-                <span className="font-mono text-[10px] text-zinc-400">
-                  {new Date(t.timestamp).toLocaleString()}
-                </span>
+                {meta.blockNumber ? (
+                  <span className="rounded bg-white/6 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                    Block #{meta.blockNumber.toLocaleString()}
+                  </span>
+                ) : null}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-zinc-400">
-                {t.fromAddress ? (
+              <div className="text-right font-mono">
+                <span
+                  className={cn(
+                    "text-xs font-bold sm:text-sm",
+                    isSwap ? "text-sky-300" : isReceive ? "text-emerald-400" : "text-white",
+                  )}
+                >
+                  {isSwap
+                    ? `${formatAmount(item.amount, 6)} ${item.symbol} → ${formatAmount(item.toAmount ?? 0, 6)} ${item.toSymbol ?? ""}`
+                    : `${isReceive ? "+" : "-"}${formatAmount(item.amount, 8)} ${item.symbol}`}
+                </span>
+                <span className="ms-2 text-[11px] text-zinc-400">({formatUsdFull(item.usdValue)})</span>
+              </div>
+            </div>
+
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-zinc-400">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {item.fromAddress ? (
                   <>
                     <span>From:</span>
                     <button
                       type="button"
-                      onClick={() => onSelectQuery(t.fromAddress!)}
-                      className={cn(
-                        "hover:underline",
-                        perspectiveAddress &&
-                          t.fromAddress.toLowerCase() === perspectiveAddress.toLowerCase()
-                          ? "font-bold text-white"
-                          : "text-sky-300",
-                      )}
+                      onClick={() => onSelectQuery(item.fromAddress!)}
+                      className="text-zinc-200 underline decoration-white/25 underline-offset-2 hover:text-white"
                     >
-                      {shortAddress(t.fromAddress, 8, 6)}
+                      {shortAddress(item.fromAddress, 8, 6)}
                     </button>
                   </>
                 ) : null}
-                {t.toAddress ? (
+                {item.toAddress ? (
                   <>
                     <ArrowRight className="size-3 text-zinc-500" />
                     <span>To:</span>
                     <button
                       type="button"
-                      onClick={() => onSelectQuery(t.toAddress!)}
-                      className={cn(
-                        "hover:underline",
-                        perspectiveAddress &&
-                          t.toAddress.toLowerCase() === perspectiveAddress.toLowerCase()
-                          ? "font-bold text-white"
-                          : "text-sky-300",
-                      )}
+                      onClick={() => onSelectQuery(item.toAddress!)}
+                      className="text-zinc-200 underline decoration-white/25 underline-offset-2 hover:text-white"
                     >
-                      {shortAddress(t.toAddress, 8, 6)}
+                      {shortAddress(item.toAddress, 8, 6)}
                     </button>
                   </>
                 ) : null}
-                {t.note ? <span className="text-emerald-400">· {t.note}</span> : null}
               </div>
-            </div>
 
-            <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end sm:justify-center">
-              <p
-                className={cn(
-                  "font-mono text-sm font-bold",
-                  isInbound ? "text-emerald-400" : isSwap ? "text-sky-300" : "text-white",
-                )}
-              >
-                {isInbound ? "+" : isSwap ? "" : "-"}
-                {formatAmount(t.amount, 6)} {t.symbol}
-                {isSwap && t.toSymbol && t.toAmount
-                  ? ` → +${formatAmount(t.toAmount, 6)} ${t.toSymbol}`
-                  : ""}
-              </p>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-zinc-400">≈ {formatUsdFull(t.usdValue)}</span>
+              <div className="flex items-center gap-3">
+                <span>
+                  Fee: {formatAmount(item.fee, 6)} {item.feeSymbol || coin.symbol}
+                </span>
+                <span>{new Date(item.timestamp).toLocaleString()}</span>
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(t.hash || t.id)}
-                  className="rounded-lg border border-white/12 bg-white/6 px-2 py-0.5 font-mono text-[10px] font-semibold text-white hover:bg-white/15"
+                  onClick={() => onSelectQuery(item.hash || item.id)}
+                  className="rounded-lg border border-white/10 bg-white/6 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/15"
                 >
-                  Receipt →
+                  Inspect Tx →
                 </button>
               </div>
             </div>

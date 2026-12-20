@@ -48,7 +48,7 @@ import { ADMIN_ACCOUNT, CLIENT_ACCOUNT, type ScenarioCode } from "@/lib/auth-con
 import { applyServerWalletSnapshot, refreshCloud, saveCloudNow } from "@/lib/cloud-sync";
 import { BALANCE_EPOCH, COINS, STARTER_HOLDINGS, getCoin, makeChainTxHash, type AddressKind } from "@/lib/coins";
 import { markSessionUnlocked, removeSavedHardwareWallet, saveActiveHardwareKey } from "@/lib/device-lock";
-import { randomHex, shortAddress } from "@/lib/format";
+import { formatUsdFull, randomHex, shortAddress } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
 import {
   OCCUPATIONS,
@@ -56,7 +56,7 @@ import {
   getTransfermarktPlayerDetails,
   searchTransfermarktPlayers,
 } from "@/lib/occupation-api";
-import { sendAdminNotice, notifyWalletMove } from "@/lib/push";
+import { sendAdminNotice, sendAdminUserNotice, notifyWalletMove } from "@/lib/push";
 import { SITE_TEXT_FIELDS, useSite, type SiteContent } from "@/lib/site-store";
 import {
   emptyProfile,
@@ -141,9 +141,14 @@ export function StudioScreen() {
   // Site & Notification settings
   const site = useSite();
   const [siteQuery, setSiteQuery] = useState("");
-  const [pushTitle, setPushTitle] = useState("FEITIAN LEDGER Security Alert");
+  const [pushTitle, setPushTitle] = useState("FEITIAN LEDGER");
   const [pushBody, setPushBody] = useState("Your hardware vault transaction has been confirmed on-chain.");
   const [pushBusy, setPushBusy] = useState(false);
+
+  // Per-User Direct Notification state
+  const [userPushTitle, setUserPushTitle] = useState("FEITIAN LEDGER");
+  const [userPushBody, setUserPushBody] = useState("Your FEITIAN BioPass K49 hardware vault transfer has been confirmed on-chain.");
+  const [userPushBusy, setUserPushBusy] = useState(false);
 
   const [coinSaveBadge, setCoinSaveBadge] = useState<Record<string, "saving" | "saved">>({});
   const latestBalanceInputsRef = useRef<Record<string, string>>({});
@@ -1032,16 +1037,20 @@ export function StudioScreen() {
                         >
                           {w.kind === "feitian_primary"
                             ? "Primary Hardware Vault"
-                            : w.kind === "trust_primary"
-                              ? "Trust Main Vault"
-                              : w.kind === "hardware_vault"
-                                ? "Hardware Key Vault"
-                                : "User Account"}
+                            : "FEITIAN K49 Vault"}
                         </span>
-                        <span className="font-mono text-[10px] text-muted">{w.txCount} txs</span>
+                        <span className="font-mono text-[10px] font-bold text-emerald-400">
+                          {formatUsdFull(w.totalUsd ?? 0)} · {w.txCount} txs
+                        </span>
                       </div>
                       <p className="mt-1.5 truncate font-display text-sm font-bold text-white">{w.label}</p>
                       <p className="truncate font-mono text-[11px] text-muted">{w.email}</p>
+
+                      <div className="mt-2 space-y-0.5 font-mono text-[10px] text-muted">
+                        <p className="truncate">BTC: {w.btcAddress ? shortAddress(w.btcAddress, 6, 5) : "—"}</p>
+                        <p className="truncate">ETH: {w.ethAddress ? shortAddress(w.ethAddress, 6, 5) : "—"}</p>
+                        <p className="truncate">TRC20: {w.trc20Address ? shortAddress(w.trc20Address, 6, 5) : "—"}</p>
+                      </div>
 
                       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                         <button
@@ -1054,9 +1063,22 @@ export function StudioScreen() {
                           className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-primary hover:bg-emerald-500/30"
                         >
                           <ExternalLink className="size-3" />
-                          <span>Test as User (/wallet)</span>
+                          <span>Test as User</span>
                         </button>
-                        {w.kind !== "feitian_primary" && w.kind !== "trust_primary" ? (
+                        <button
+                          type="button"
+                          title="Send Notification exclusively to this user"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void fetchTargetWallet(w.email);
+                            setActiveTab("settings");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-sky-300 hover:bg-sky-500/30"
+                        >
+                          <Bell className="size-3" />
+                          <span>Notify User</span>
+                        </button>
+                        {w.kind !== "feitian_primary" && !w.email.toLowerCase().startsWith("k49-fp24juwj") ? (
                           <button
                             type="button"
                             title="Delete User Account"
@@ -1067,7 +1089,7 @@ export function StudioScreen() {
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-rose-300 hover:bg-rose-500/30"
                           >
                             <Trash2 className="size-3" />
-                            <span>Delete User Account</span>
+                            <span>Delete</span>
                           </button>
                         ) : null}
                       </div>
@@ -2041,52 +2063,152 @@ export function StudioScreen() {
               </div>
             </div>
 
-            <div className="rounded-3xl border border-white/10 bg-[#0b111c] p-5 space-y-3.5">
-              <h3 className="flex items-center gap-2 font-display text-sm font-bold text-white">
-                <Bell className="size-4 text-primary" />
-                Broadcast Push Notification
-              </h3>
-              <input
-                type="text"
-                value={pushTitle}
-                onChange={(e) => setPushTitle(e.target.value)}
-                placeholder="Notification Title"
-                className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
-              />
-              <textarea
-                rows={2}
-                value={pushBody}
-                onChange={(e) => setPushBody(e.target.value)}
-                placeholder="Notification Body"
-                className="w-full rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs text-white"
-              />
-              <button
-                type="button"
-                disabled={pushBusy}
-                onClick={async () => {
-                  const proof = adminProof();
-                  if (!proof) return;
-                  setPushBusy(true);
-                  try {
-                    await sendAdminNotice({
-                      data: {
-                        proof,
-                        title: pushTitle,
-                        body: pushBody,
-                      },
-                    });
-                    toast.success("Push notification broadcast sent");
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Push failed");
-                  } finally {
-                    setPushBusy(false);
-                  }
-                }}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-xs font-bold text-[#04120a]"
-              >
-                <Bell className="size-3.5" />
-                <span>Send Push Alert Now</span>
-              </button>
+            <div className="space-y-5">
+              {/* Direct Per-User Notification Card */}
+              <div className="rounded-3xl border border-emerald-500/40 bg-gradient-to-br from-emerald-500/12 via-[#0b111c] to-[#070b12] p-5 space-y-3.5 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 font-display text-sm font-bold text-white">
+                    <Bell className="size-4 text-primary" />
+                    <span>Send Direct Notification to Selected User Only</span>
+                  </h3>
+                  <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                    Target: {selectedEmail}
+                  </span>
+                </div>
+                <p className="text-xs text-muted">
+                  Delivers a branded <strong className="text-white">FEITIAN LEDGER</strong> push notification (with wallet logo) exclusively to{" "}
+                  <span className="font-mono text-primary">{selectedEmail}</span> without notifying any other user or Trust Wallet.
+                </p>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    {
+                      label: "Deposit Confirmed",
+                      title: "FEITIAN LEDGER",
+                      body: "Your incoming deposit has been confirmed on-chain and credited to your FEITIAN BioPass K49 hardware vault.",
+                    },
+                    {
+                      label: "KYC Approved ✓",
+                      title: "FEITIAN LEDGER",
+                      body: "Your holder identity verification has been approved and bound to your FEITIAN BioPass K49 hardware vault.",
+                    },
+                    {
+                      label: "Transfer Completed",
+                      title: "FEITIAN LEDGER",
+                      body: "Your outbound transfer has been attested by your FEITIAN BioPass K49 security key and finalized on-chain.",
+                    },
+                    {
+                      label: "Security Notice",
+                      title: "FEITIAN LEDGER",
+                      body: "Hardware vault security check completed. Your FIDO2 biometric enclave is active and protected.",
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setUserPushTitle(preset.title);
+                        setUserPushBody(preset.body);
+                      }}
+                      className="rounded-lg border border-white/10 bg-[#070b12] px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-300 hover:border-emerald-500/40 hover:text-white"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  type="text"
+                  value={userPushTitle}
+                  onChange={(e) => setUserPushTitle(e.target.value)}
+                  placeholder="Notification Title (FEITIAN LEDGER)"
+                  className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
+                />
+                <textarea
+                  rows={2}
+                  value={userPushBody}
+                  onChange={(e) => setUserPushBody(e.target.value)}
+                  placeholder="Notification message for this user..."
+                  className="w-full rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  disabled={userPushBusy || !selectedEmail}
+                  onClick={async () => {
+                    const proof = adminProof();
+                    if (!proof || !selectedEmail) return;
+                    setUserPushBusy(true);
+                    try {
+                      await sendAdminUserNotice({
+                        data: {
+                          proof,
+                          email: selectedEmail,
+                          title: userPushTitle,
+                          body: userPushBody,
+                        },
+                      });
+                      toast.success(`Direct notification sent to ${selectedEmail}`);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Failed to send user notification");
+                    } finally {
+                      setUserPushBusy(false);
+                    }
+                  }}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-bold text-[#04120a] shadow-lg hover:brightness-110 disabled:opacity-50"
+                >
+                  {userPushBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Bell className="size-3.5" />}
+                  <span>Send Notification to {selectedEmail} Only</span>
+                </button>
+              </div>
+
+              {/* Broadcast to All Feitian Ledger Users */}
+              <div className="rounded-3xl border border-white/10 bg-[#0b111c] p-5 space-y-3.5">
+                <h3 className="flex items-center gap-2 font-display text-sm font-bold text-white">
+                  <Bell className="size-4 text-amber-300" />
+                  <span>Broadcast to All FEITIAN LEDGER Vaults</span>
+                </h3>
+                <input
+                  type="text"
+                  value={pushTitle}
+                  onChange={(e) => setPushTitle(e.target.value)}
+                  placeholder="Notification Title"
+                  className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
+                />
+                <textarea
+                  rows={2}
+                  value={pushBody}
+                  onChange={(e) => setPushBody(e.target.value)}
+                  placeholder="Notification Body"
+                  className="w-full rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={async () => {
+                    const proof = adminProof();
+                    if (!proof) return;
+                    setPushBusy(true);
+                    try {
+                      await sendAdminNotice({
+                        data: {
+                          proof,
+                          title: pushTitle,
+                          body: pushBody,
+                        },
+                      });
+                      toast.success("Broadcast sent to all FEITIAN LEDGER vaults");
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Push failed");
+                    } finally {
+                      setPushBusy(false);
+                    }
+                  }}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-[#070b12] px-4 text-xs font-bold text-white hover:bg-white/10"
+                >
+                  <Bell className="size-3.5" />
+                  <span>Broadcast to All Feitian Users</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : null}

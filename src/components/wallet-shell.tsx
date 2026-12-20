@@ -181,18 +181,34 @@ export function WalletShell({
           <button
             type="button"
             onClick={dismissBroadcast}
-            className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-[#704ef4]/50 bg-[#211e41]/95 px-4 py-3 text-left text-white shadow-[0_20px_50px_rgba(8,6,20,0.85)] backdrop-blur-md transition-all"
+            className="pointer-events-auto flex w-full max-w-md items-start gap-3.5 rounded-3xl border border-[#05d18c]/45 bg-[#09101a]/95 p-3.5 text-left text-white shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-all"
           >
-            <CoinIcon id={broadcastBanner.coinId} symbol={broadcastBanner.symbol} size={28} />
-            <div>
-              <p className="font-display text-sm font-semibold leading-tight text-white">
-                {broadcastBanner.direction === "received" ? "Vault Deposit +" : "K49 Signed -"}
-                {formatAmount(broadcastBanner.amount, 8)} {broadcastBanner.symbol}
+            <div className="relative flex size-11 shrink-0 items-center justify-center rounded-2xl border border-[#05d18c]/35 bg-[#0d1926] shadow-inner">
+              <LogoMark size={28} />
+              {broadcastBanner.coinId && broadcastBanner.symbol ? (
+                <span className="absolute -right-1 -bottom-1 rounded-full bg-[#09101a] p-0.5">
+                  <CoinIcon id={broadcastBanner.coinId} symbol={broadcastBanner.symbol} size={15} />
+                </span>
+              ) : null}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-[11px] font-bold tracking-wider text-[#05d18c] uppercase">
+                  FEITIAN LEDGER
+                </span>
+                <span className="font-mono text-[10px] text-white/45">now</span>
+              </div>
+              <p className="mt-0.5 truncate font-display text-sm font-bold leading-snug text-white">
+                {broadcastBanner.title
+                  ? broadcastBanner.title
+                  : `${broadcastBanner.direction === "received" ? "Received +" : "Sent -"}${formatAmount(broadcastBanner.amount ?? 0, 8)} ${broadcastBanner.symbol ?? ""}`}
               </p>
-              <p className="font-mono text-[10px] text-[#45e3c8]">
-                {broadcastBanner.direction === "received"
-                  ? "On-Chain Settlement Confirmed in Hardware Vault"
-                  : "Attested by FEITIAN BioPass FIDO2 K49 · Confirmed"}
+              <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/75">
+                {broadcastBanner.body
+                  ? broadcastBanner.body
+                  : broadcastBanner.direction === "received"
+                    ? "On-chain transfer confirmed in your FEITIAN BioPass K49 hardware vault"
+                    : "Signed & broadcast by FEITIAN BioPass K49"}
               </p>
             </div>
           </button>

@@ -1,5 +1,8 @@
 import { useEffect } from "react";
-import { getPushPublicKey, runDueAlerts, savePushSubscription } from "@/lib/push";
+import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
+import { getActiveHardwareKey } from "@/lib/device-lock";
+import { getPushPublicKey, pollUserNotifications, runDueAlerts, savePushSubscription } from "@/lib/push";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { useWallet } from "@/lib/store";
 
 function vapidKeyToBytes(base64: string): Uint8Array<ArrayBuffer> {
@@ -12,10 +15,21 @@ function vapidKeyToBytes(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+function resolveFeitianSubEmail(rawEmail: string): string {
+  const clean = (rawEmail || "").trim().toLowerCase();
+  if (clean && clean !== "amir.behi2333@gmail.com") return clean;
+  const hw = getActiveHardwareKey();
+  if (hw?.walletEmail) return hw.walletEmail.trim().toLowerCase();
+  if (clean === "amir.behi2333@gmail.com") return FEITIAN_PRIMARY_EMAIL.toLowerCase();
+  return "";
+}
+
 async function ensurePushSubscribed(email: string) {
   if (typeof window === "undefined" || typeof Notification === "undefined") return;
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
   if (Notification.permission !== "granted") return;
+  const effectiveEmail = resolveFeitianSubEmail(email);
+  if (!effectiveEmail) return;
   try {
     const reg = await navigator.serviceWorker.ready;
     const { publicKey } = await getPushPublicKey();
@@ -32,7 +46,7 @@ async function ensurePushSubscribed(email: string) {
       data: {
         endpoint: json.endpoint,
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
-        email: email || "",
+        email: effectiveEmail,
       },
     });
   } catch {
@@ -40,7 +54,7 @@ async function ensurePushSubscribed(email: string) {
   }
 }
 
-/** Ensure background Web Push subscription is registered and run due alerts. */
+/** Ensure background Web Push subscription is registered and poll per-user notifications. */
 export function AlertScheduler() {
   const email = useWallet((s) => s.accountEmail);
   useEffect(() => {
@@ -57,6 +71,39 @@ export function AlertScheduler() {
     };
     window.addEventListener("pointerdown", onFirstTap, { once: true, passive: true });
     return () => window.removeEventListener("pointerdown", onFirstTap);
+  }, [email]);
+
+  useEffect(() => {
+    const poll = async () => {
+      const effectiveEmail = resolveFeitianSubEmail(useWallet.getState().accountEmail);
+      if (!effectiveEmail) return;
+      try {
+        const res = await pollUserNotifications({ data: { email: effectiveEmail } });
+        for (const item of res.items ?? []) {
+          if (!claimNotice(item.tag || item.id)) continue;
+          useBroadcastBanner.getState().trigger(
+            {
+              direction: "notice",
+              title: item.title,
+              body: item.body,
+              hash: item.id,
+            },
+            8000,
+          );
+          showLocalWalletNotification({
+            title: item.title,
+            body: item.body,
+            tag: item.tag || item.id,
+            url: "/wallet/activity",
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    void poll();
+    const pollTimer = window.setInterval(() => void poll(), 3000);
+    return () => window.clearInterval(pollTimer);
   }, [email]);
 
   useEffect(() => {

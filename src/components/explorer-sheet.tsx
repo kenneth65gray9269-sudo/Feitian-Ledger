@@ -1082,25 +1082,15 @@ export function ExplorerSheet({
                 </div>
               )}
 
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div className="mt-3">
                 <a
                   href={`/wallet/tx/${encodeURIComponent(addressLookup.address)}`}
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#05d18c]/15 text-xs font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#05d18c] font-display text-xs font-bold text-[#04120a] shadow-lg transition-colors hover:bg-[#05d18c]/90"
                 >
-                  <span>Open Full Address Explorer Page</span>
-                  <ExternalLink className="size-3.5" />
-                </a>
-                <a
-                  href={explorer.addressUrl(addressLookup.address)}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  <span>Reference {explorer.domain}</span>
+                  <span>Open Full {addressLookup.chainName} Dedicated Blockchain Explorer</span>
                   <ExternalLink className="size-3.5" />
                 </a>
               </div>
@@ -1564,25 +1554,15 @@ export function ExplorerSheet({
                 })}
               </div>
 
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div className="mt-3">
                 <a
                   href={`/wallet/tx/${encodeURIComponent(effectiveTx.hash || effectiveTx.id)}`}
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#05d18c]/15 text-xs font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#05d18c] font-display text-xs font-bold text-[#04120a] shadow-lg transition-colors hover:bg-[#05d18c]/90"
                 >
-                  <span>Open Platform Receipt</span>
-                  <ExternalLink className="size-3.5" />
-                </a>
-                <a
-                  href={explorer.txUrl(effectiveTx.hash)}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 text-xs font-semibold text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  <span>Open external {explorer.domain}</span>
+                  <span>Open Full {telemetry.brandTitle} Dedicated Blockchain Explorer</span>
                   <ExternalLink className="size-3.5" />
                 </a>
               </div>

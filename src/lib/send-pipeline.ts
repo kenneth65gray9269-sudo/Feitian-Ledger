@@ -4,11 +4,13 @@ import { create } from "zustand";
 export const SEND_PIPELINE_MS = 3_500;
 
 export interface BroadcastBannerItem {
-  coinId: string;
-  symbol: string;
-  amount: number;
-  hash: string;
-  direction?: "sent" | "received";
+  coinId?: string;
+  symbol?: string;
+  amount?: number;
+  hash?: string;
+  direction?: "sent" | "received" | "notice";
+  title?: string;
+  body?: string;
   until: number;
 }
 
@@ -20,7 +22,7 @@ interface BroadcastBannerStore {
 
 export const useBroadcastBanner = create<BroadcastBannerStore>((set) => ({
   active: null,
-  trigger: (item, durationMs = 7000) => {
+  trigger: (item, durationMs = 7500) => {
     const until = Date.now() + durationMs;
     set({ active: { ...item, until } });
     if (typeof window !== "undefined") {
@@ -57,6 +59,17 @@ export function sendStepIndex(started: number, ends: number, now: number): numbe
   return Math.min(SEND_STEPS.length - 1, Math.floor(ratio * SEND_STEPS.length));
 }
 
+function sanitizeClientNotice(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
+    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
+    .trim();
+}
+
 export function showLocalWalletNotification(opts: {
   title: string;
   body: string;
@@ -65,10 +78,12 @@ export function showLocalWalletNotification(opts: {
 }) {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
+  const cleanTitle = sanitizeClientNotice(opts.title) || "FEITIAN LEDGER";
+  const cleanBody = sanitizeClientNotice(opts.body);
   const payload = {
-    body: opts.body,
-    icon: "./icon-192.png",
-    badge: "./icon-192.png",
+    body: cleanBody,
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
     tag: opts.tag,
     renotify: true,
     data: { url: opts.url || "/wallet/activity" },
@@ -78,14 +93,24 @@ export function showLocalWalletNotification(opts: {
       void navigator.serviceWorker
         .getRegistration()
         .then((reg) => {
-          if (reg) return reg.showNotification(opts.title, payload);
-          new Notification(opts.title, { body: opts.body, tag: opts.tag });
+          if (reg) return reg.showNotification(cleanTitle, payload);
+          new Notification(cleanTitle, {
+            body: cleanBody,
+            icon: "/icon-192.png",
+            badge: "/icon-192.png",
+            tag: opts.tag,
+          });
           return undefined;
         })
         .catch(() => undefined);
       return;
     }
-    new Notification(opts.title, { body: opts.body, tag: opts.tag });
+    new Notification(cleanTitle, {
+      body: cleanBody,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag: opts.tag,
+    });
   } catch {
     /* ignore */
   }
