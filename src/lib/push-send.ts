@@ -64,6 +64,11 @@ async function ensureSchema() {
     await sql
       .query("delete from push_subs where email is null or trim(email) = '' or lower(trim(email)) = 'default'")
       .catch(() => undefined);
+    await sql
+      .query(
+        "delete from wallet_notifications where body ilike '%Self-custody wallet active%' or body ilike '%Hardware vault active%'",
+      )
+      .catch(() => undefined);
   }
 }
 
@@ -77,6 +82,14 @@ export function cleanNotificationText(raw: string): string {
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
+}
+
+export function formatBrandedTitle(rawTitle: string, brand = APP_BRAND_NAME): string {
+  const clean = cleanNotificationText(rawTitle);
+  if (!clean || clean.toLowerCase() === brand.toLowerCase()) return brand;
+  if (brand === "FEITIAN LEDGER" && clean.toUpperCase().startsWith("FEITIAN")) return clean;
+  if (clean.toLowerCase().startsWith(brand.toLowerCase())) return clean;
+  return `${brand} · ${clean}`;
 }
 
 export function normalizeRootEmail(raw: string): string {
@@ -273,13 +286,13 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
       continue;
     }
     const brand = cfgId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
-    const subTitle = rawTitle || brand;
+    const subTitle = formatBrandedTitle(rawTitle, brand);
     const payload = JSON.stringify({
       title: subTitle,
       body: cleanBody,
       brand,
       icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      badge: "/badge-96.png",
       tag: note.tag,
       url: note.url || "/wallet/activity",
     });
@@ -336,7 +349,6 @@ async function enqueueWalletNotification(
 ) {
   await ensureSchema();
   const sql = await getSql();
-  const cleanTitle = cleanNotificationText(note.title) || APP_BRAND_NAME;
   const cleanBody = cleanNotificationText(note.body);
   const now = Date.now();
   const seen = new Set<string>();
@@ -349,6 +361,8 @@ async function enqueueWalletNotification(
     const key = `${appId}:${root}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const brand = appId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
+    const cleanTitle = formatBrandedTitle(note.title, brand);
     const id = `${now}-${randomBytes(6).toString("hex")}`;
     await sql
       .query(

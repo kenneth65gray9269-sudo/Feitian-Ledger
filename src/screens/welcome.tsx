@@ -14,6 +14,7 @@ import {
 import { K49DeviceIllustration } from "@/components/k49-device";
 import { LogoMark } from "@/components/logo";
 import { PwaInstall } from "@/components/pwa-install";
+import { requestNotificationPermissionAndSubscribe } from "@/components/alert-scheduler";
 import {
   checkWebAuthnOrigin,
   clearActiveHardwareKey,
@@ -91,6 +92,7 @@ export function WelcomeScreen() {
       const nextNum = getSavedHardwareWallets().length + 1;
       const labelToUse = customWalletLabel.trim() || `FEITIAN BioPass K49 #${nextNum}`;
       const paired = await pairFeitianK49(labelToUse);
+      void requestNotificationPermissionAndSubscribe(paired.walletEmail);
       if (paired.uvVerified) {
         setFingerprintPendingKey("");
         setCustomWalletLabel("");
@@ -119,7 +121,8 @@ export function WelcomeScreen() {
     try {
       const currentPending = getActiveHardwareKey();
       const labelToUse = customWalletLabel.trim() || currentPending?.keyLabel || "FEITIAN BioPass K49";
-      await verifyAndActivateK49Fingerprint("enroll", labelToUse);
+      const verified = await verifyAndActivateK49Fingerprint("enroll", labelToUse);
+      void requestNotificationPermissionAndSubscribe(verified.walletEmail);
       setFpScans(3);
       setFingerprintPendingKey("");
       setCustomWalletLabel("");
@@ -148,7 +151,8 @@ export function WelcomeScreen() {
     setBusyMode("unlock");
     setDeviceState("waiting");
     try {
-      await unlockWithFeitianK49(specificCredentialId);
+      const unlocked = await unlockWithFeitianK49(specificCredentialId);
+      void requestNotificationPermissionAndSubscribe(unlocked.walletEmail);
       setDeviceState("verified");
       void refreshCloud().catch(() => undefined);
       void navigate({ to: "/wallet" });

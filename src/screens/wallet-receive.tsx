@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Check, Copy, ExternalLink, Fingerprint, Hash, Share2, ShieldCheck, X } from "lucide-react";
 import { CoinIcon } from "@/components/coin-icon";
 import { K49DeviceIllustration } from "@/components/k49-device";
@@ -10,7 +11,6 @@ import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { chainDerivationMeta } from "@/lib/addresses";
 import { COIN_BY_ID, COINS, getCoin, usdPrice } from "@/lib/coins";
-import { markSystemPromptBusy } from "@/lib/device-lock";
 import { buildPaymentUri, tokenStandardBadge } from "@/lib/explorer";
 import { formatAmount, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -43,6 +43,7 @@ function splitChunks(address: string, size = 4): string[] {
 }
 
 export function WalletReceiveScreen() {
+  const navigate = useNavigate();
   const addresses = useWallet((s) => s.addresses);
   const markets = useMarketMap();
   const copy = t();
@@ -271,16 +272,20 @@ export function WalletReceiveScreen() {
               <p className="font-mono text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                 {coin.chainName} COLD VAULT ADDRESS (4-CHAR VERIFICATION CHUNKS)
               </p>
-              <a
-                href={`/wallet/tx/${encodeURIComponent(address)}?chain=${encodeURIComponent(coin.chain)}`}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => markSystemPromptBusy(4000)}
+              <button
+                type="button"
+                onClick={() =>
+                  void navigate({
+                    to: "/wallet/tx/$hash",
+                    params: { hash: address },
+                    search: { chain: coin.chain } as never,
+                  })
+                }
                 className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400 hover:underline"
               >
                 <span>On-Chain Explorer</span>
                 <ExternalLink className="size-3" />
-              </a>
+              </button>
             </div>
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {chunks.map((chunk, idx) => (

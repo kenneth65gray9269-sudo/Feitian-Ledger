@@ -1,17 +1,59 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, ExternalLink, Share2, X } from "lucide-react";
 import { ExplorerSheet } from "@/components/explorer-sheet";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
 import { COIN_BY_ID, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
 import { adminProof, hasAdminProof } from "@/lib/admin-proof";
-import { getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
+import { getActiveHardwareKey } from "@/lib/device-lock";
+import { deriveTxChainMeta } from "@/lib/explorer";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { applyServerWalletSnapshot } from "@/lib/cloud-sync";
 import { mutatePendingTransferFn } from "@/lib/transfer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+
+function explorerBrandForChain(chain: string): string {
+  switch (chain) {
+    case "btc":
+      return "mempool.space";
+    case "trc20":
+    case "trx":
+      return "TRONSCAN";
+    case "eth":
+      return "Etherscan";
+    case "bnb":
+      return "BscScan";
+    case "sol":
+      return "Solscan";
+    case "xrp":
+      return "XRPSCAN";
+    case "ltc":
+      return "litecoinspace.org";
+    case "doge":
+      return "Dogechain";
+    case "ada":
+      return "Cardanoscan";
+    case "avax":
+      return "Snowtrace";
+    case "pol":
+      return "PolygonScan";
+    case "ton":
+      return "Tonviewer";
+    case "dot":
+      return "Subscan";
+    case "atom":
+      return "Mintscan";
+    case "near":
+      return "NearBlocks";
+    case "sui":
+      return "Suiscan";
+    default:
+      return "Block Explorer";
+  }
+}
 
 export function TransactionDetailSheet({
   tx,
@@ -22,6 +64,7 @@ export function TransactionDetailSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const navigate = useNavigate();
   const markets = useMarketMap();
   const addresses = useWallet((s) => s.addresses);
   const holdings = useWallet((s) => s.holdings);
@@ -79,6 +122,29 @@ export function TransactionDetailSheet({
   });
 
   const counterparty = tx.type === "receive" ? tx.fromAddress : tx.toAddress;
+  const senderAddr = tx.fromAddress || (tx.type === "send" || tx.type === "swap" ? walletChainAddr : "");
+  const recipientAddr = tx.toAddress || (tx.type === "receive" || tx.type === "buy" ? walletChainAddr : "");
+  const chainKey = coin?.chain ?? "btc";
+  const explorerBrand = explorerBrandForChain(chainKey);
+  const chainMeta = deriveTxChainMeta(tx.hash || tx.id || "0x0", tx.timestamp, chainKey, tx.status);
+  const blockLabel =
+    chainKey === "sol"
+      ? "Slot Height"
+      : chainKey === "xrp"
+        ? "Ledger Index"
+        : chainKey === "sui"
+          ? "Checkpoint"
+          : "Block Height";
+  const resourceTelemetry =
+    chainKey === "btc" || chainKey === "ltc" || chainKey === "doge" || chainKey === "ada"
+      ? `${chainMeta.vsize ?? 141} vB · ${chainMeta.weight ?? 564} WU (SegWit UTXO)`
+      : chainKey === "trc20" || chainKey === "trx"
+        ? `${chainMeta.bandwidth.toLocaleString()} Bandwidth · ${chainMeta.energy.toLocaleString()} Energy`
+        : chainKey === "sol"
+          ? `${chainMeta.gasUsed.toLocaleString()} / ${chainMeta.gasLimit.toLocaleString()} Compute Units`
+          : chainKey === "xrp"
+            ? `12 drops burned · Sequence #${chainMeta.nonce}`
+            : `${chainMeta.gasUsed.toLocaleString()} / ${chainMeta.gasLimit.toLocaleString()} Gas`;
   const networkName = tx.network || coin?.chainName || "Mainnet";
   const standardBadge = tx.tokenStandard || tokenSpec?.badge || "";
   const contractAddr = tx.contractAddress || tokenSpec?.contractAddress;
@@ -213,7 +279,18 @@ export function TransactionDetailSheet({
                         : "text-red-400",
                   )}
                 >
-                  {tx.status === "confirmed" ? "Completed" : tx.status === "pending" ? "Pending" : "Failed"}
+                  {tx.status === "confirmed"
+                    ? `Completed (${chainMeta.confirmations} Confirmations)`
+                    : tx.status === "pending"
+                      ? "Pending (In Mempool)"
+                      : "Failed"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">{blockLabel}</span>
+                <span className="font-mono text-xs font-semibold text-white tabular">
+                  {chainMeta.blockNumber ? `#${chainMeta.blockNumber.toLocaleString()}` : "Mempool Queue"}
                 </span>
               </div>
 
@@ -229,28 +306,26 @@ export function TransactionDetailSheet({
                 </div>
               </div>
 
-              {counterparty ? (
+              {senderAddr ? (
                 <div className="flex items-start justify-between gap-4">
-                  <span className="shrink-0 text-zinc-400">
-                    {tx.type === "receive" ? "Sender" : "Recipient"}
-                  </span>
+                  <span className="shrink-0 text-zinc-400">Sender (From)</span>
                   <div className="flex flex-col items-end gap-1">
                     <button
                       type="button"
                       onClick={() => {
-                        setExplorerInitialAddress(counterparty);
+                        setExplorerInitialAddress(senderAddr);
                         setExplorerOpen(true);
                       }}
                       className="max-w-[15rem] text-right font-mono text-xs leading-relaxed break-all text-[#05d18c] underline decoration-[#05d18c]/40 underline-offset-4 hover:text-white"
                       title="Click to inspect full historical ledger of this address"
                     >
-                      {counterparty}
+                      {senderAddr}
                     </button>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
-                          setExplorerInitialAddress(counterparty);
+                          setExplorerInitialAddress(senderAddr);
                           setExplorerOpen(true);
                         }}
                         className="rounded bg-[#05d18c]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
@@ -259,16 +334,60 @@ export function TransactionDetailSheet({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void copyValue("addr", counterparty)}
+                        onClick={() => void copyValue("fromAddr", senderAddr)}
                         className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 hover:text-white"
                       >
-                        {copiedKey === "addr" ? <Check className="size-3 text-[#05d18c]" /> : <Copy className="size-3" />}
+                        {copiedKey === "fromAddr" ? <Check className="size-3 text-[#05d18c]" /> : <Copy className="size-3" />}
                         <span>Copy</span>
                       </button>
                     </div>
                   </div>
                 </div>
               ) : null}
+
+              {recipientAddr ? (
+                <div className="flex items-start justify-between gap-4">
+                  <span className="shrink-0 text-zinc-400">Recipient (To)</span>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExplorerInitialAddress(recipientAddr);
+                        setExplorerOpen(true);
+                      }}
+                      className="max-w-[15rem] text-right font-mono text-xs leading-relaxed break-all text-[#05d18c] underline decoration-[#05d18c]/40 underline-offset-4 hover:text-white"
+                      title="Click to inspect full historical ledger of this address"
+                    >
+                      {recipientAddr}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExplorerInitialAddress(recipientAddr);
+                          setExplorerOpen(true);
+                        }}
+                        className="rounded bg-[#05d18c]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#05d18c] hover:bg-[#05d18c]/25"
+                      >
+                        Inspect Address →
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyValue("toAddr", recipientAddr)}
+                        className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 hover:text-white"
+                      >
+                        {copiedKey === "toAddr" ? <Check className="size-3 text-[#05d18c]" /> : <Copy className="size-3" />}
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-zinc-400">Execution Telemetry</span>
+                <span className="font-mono text-[11px] text-zinc-200">{resourceTelemetry}</span>
+              </div>
 
               {contractAddr ? (
                 <div className="flex items-center justify-between gap-3">
@@ -393,16 +512,21 @@ export function TransactionDetailSheet({
                 >
                   <span>Inspect Vault &amp; Tx in Quick Explorer</span>
                 </button>
-                <a
-                  href={`/wallet/tx/${encodeURIComponent(tx.hash || tx.id)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => markSystemPromptBusy(4000)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenChange(false);
+                    void navigate({
+                      to: "/wallet/tx/$hash",
+                      params: { hash: tx.hash || tx.id },
+                      search: { chain: chainKey } as never,
+                    });
+                  }}
                   className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[#05d18c]/40 bg-[#05d18c]/12 font-display text-xs font-bold text-[#05d18c] transition-colors hover:bg-[#05d18c]/20"
                 >
-                  <span>Open Dedicated {coin?.chainName ?? tx.symbol} Blockchain Explorer</span>
+                  <span>Open in {explorerBrand} ({coin?.chainName ?? tx.symbol} Explorer)</span>
                   <ExternalLink className="size-3.5" />
-                </a>
+                </button>
               </div>
             ) : null}
           </div>

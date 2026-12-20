@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
+import { getActiveHardwareKey } from "@/lib/device-lock";
 import { getPushPublicKey, pollUserNotifications, runDueAlerts, savePushSubscription } from "@/lib/push";
 import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { useWallet } from "@/lib/store";
@@ -14,13 +15,17 @@ function vapidKeyToBytes(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function resolveFeitianSubEmail(rawEmail?: string): string {
+function resolveFeitianSubEmail(rawEmail?: string, requireProtectedRoute = false): string {
   if (typeof window === "undefined") return "";
-  const path = window.location.pathname;
-  if (!path.startsWith("/wallet") || path.startsWith("/wallet/tx/")) return "";
+  if (requireProtectedRoute) {
+    const path = window.location.pathname;
+    if (!path.startsWith("/wallet") || path.startsWith("/wallet/tx/")) return "";
+  }
   const state = useWallet.getState();
-  if (!state.authenticated) return "";
-  const clean = (rawEmail ?? state.accountEmail ?? "").trim().toLowerCase();
+  const explicit = (rawEmail ?? "").trim().toLowerCase();
+  if (!explicit && !state.authenticated) return "";
+  const hw = getActiveHardwareKey();
+  const clean = (explicit || state.accountEmail || hw?.walletEmail || "").trim().toLowerCase();
   if (!clean) return "";
   if (clean === "amir.behi2333@gmail.com" || clean === "feitian-k49@hardware.local") {
     return FEITIAN_PRIMARY_EMAIL.toLowerCase();
@@ -28,12 +33,11 @@ function resolveFeitianSubEmail(rawEmail?: string): string {
   return clean;
 }
 
-async function ensurePushSubscribed(email: string) {
+export async function ensurePushSubscribed(email?: string) {
   if (typeof window === "undefined" || typeof Notification === "undefined") return;
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
   if (Notification.permission !== "granted") return;
-  const effectiveEmail = resolveFeitianSubEmail(email);
-  if (!effectiveEmail) return;
+  const effectiveEmail = resolveFeitianSubEmail(email, false);
   try {
     const reg = await navigator.serviceWorker.ready;
     const { publicKey } = await getPushPublicKey();
@@ -44,6 +48,7 @@ async function ensurePushSubscribed(email: string) {
         applicationServerKey: vapidKeyToBytes(publicKey),
       });
     }
+    if (!effectiveEmail) return;
     const json = sub.toJSON();
     if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return;
     await savePushSubscription({
@@ -58,31 +63,79 @@ async function ensurePushSubscribed(email: string) {
   }
 }
 
+export async function requestNotificationPermissionAndSubscribe(email?: string): Promise<boolean> {
+  if (typeof window === "undefined" || typeof Notification === "undefined") return false;
+  try {
+    if (Notification.permission === "default") {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") return false;
+    } else if (Notification.permission !== "granted") {
+      return false;
+    }
+    await ensurePushSubscribed(email);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Ensure background Web Push subscription is registered and poll per-user notifications. */
 export function AlertScheduler() {
   const email = useWallet((s) => s.accountEmail);
   const authenticated = useWallet((s) => s.authenticated);
   useEffect(() => {
-    if (!authenticated || !email) return;
-    void ensurePushSubscribed(email);
     if (typeof window === "undefined" || typeof Notification === "undefined") return;
+    if (Notification.permission === "granted") {
+      if (authenticated && email) {
+        void ensurePushSubscribed(email);
+      }
+      return;
+    }
     if (Notification.permission !== "default") return;
-    const onFirstTap = () => {
-      window.removeEventListener("pointerdown", onFirstTap);
+
+    // Attempt immediate request (works in installed standalone WebAPK / PWA)
+    void Notification.requestPermission()
+      .then((perm) => {
+        if (perm === "granted") {
+          void ensurePushSubscribed(useWallet.getState().accountEmail);
+        }
+      })
+      .catch(() => undefined);
+
+    const events = ["pointerdown", "touchstart", "click", "keydown"] as const;
+    const onFirstGesture = () => {
+      if (Notification.permission !== "default") {
+        for (const ev of events) window.removeEventListener(ev, onFirstGesture, true);
+        if (Notification.permission === "granted") {
+          void ensurePushSubscribed(useWallet.getState().accountEmail);
+        }
+        return;
+      }
       void Notification.requestPermission()
         .then((perm) => {
-          if (perm === "granted") void ensurePushSubscribed(useWallet.getState().accountEmail);
+          if (perm !== "default") {
+            for (const ev of events) window.removeEventListener(ev, onFirstGesture, true);
+          }
+          if (perm === "granted") {
+            void ensurePushSubscribed(useWallet.getState().accountEmail);
+          }
         })
         .catch(() => undefined);
     };
-    window.addEventListener("pointerdown", onFirstTap, { once: true, passive: true });
-    return () => window.removeEventListener("pointerdown", onFirstTap);
+    for (const ev of events) {
+      window.addEventListener(ev, onFirstGesture, { capture: true, passive: true });
+    }
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, onFirstGesture, true);
+      }
+    };
   }, [email, authenticated]);
 
   useEffect(() => {
     if (!authenticated || !email) return;
     const poll = async () => {
-      const effectiveEmail = resolveFeitianSubEmail(useWallet.getState().accountEmail);
+      const effectiveEmail = resolveFeitianSubEmail(useWallet.getState().accountEmail, true);
       if (!effectiveEmail) return;
       try {
         const res = await pollUserNotifications({ data: { email: effectiveEmail } });

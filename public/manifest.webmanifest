@@ -6,13 +6,17 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": ["standalone", "window-controls-overlay", "minimal-ui"],
   "orientation": "portrait-primary",
   "background_color": "#06090E",
   "theme_color": "#06090E",
   "prefer_related_applications": false,
   "lang": "en",
+  "dir": "ltr",
   "categories": ["finance", "security", "utilities"],
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  },
   "icons": [
     {
       "src": "/icon-192.png",
@@ -31,6 +35,42 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    },
+    {
+      "src": "/badge-96.png",
+      "sizes": "96x96",
+      "type": "image/png",
+      "purpose": "monochrome"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Send Crypto",
+      "short_name": "Send",
+      "description": "Clear-sign and broadcast an outbound transfer with BioPass K49",
+      "url": "/wallet/send",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Receive & Cold QR",
+      "short_name": "Receive",
+      "description": "Display your hardware-attested receive address and QR code",
+      "url": "/wallet/receive",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Atomic Swap",
+      "short_name": "Swap",
+      "description": "Swap assets across 17 mainnets",
+      "url": "/wallet/swap",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Transaction Ledger",
+      "short_name": "Ledger",
+      "description": "Inspect full on-chain transaction history and explorer receipts",
+      "url": "/wallet/activity",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

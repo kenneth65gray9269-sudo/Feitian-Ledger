@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { ensurePushSubscribed, requestNotificationPermissionAndSubscribe } from "@/components/alert-scheduler";
+import { useWallet } from "@/lib/store";
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -20,12 +22,15 @@ if (typeof window !== "undefined") {
 }
 
 export function PwaRegister() {
+  const email = useWallet((s) => s.accountEmail);
+  const authenticated = useWallet((s) => s.authenticated);
+
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    const url = `/sw.js?v=20`;
+    const url = `/sw.js?v=21`;
     const onControllerChange = () => {
-      if (sessionStorage.getItem("feitian-sw-v19-reloaded") === "1") return;
-      sessionStorage.setItem("feitian-sw-v19-reloaded", "1");
+      if (sessionStorage.getItem("feitian-sw-v21-reloaded") === "1") return;
+      sessionStorage.setItem("feitian-sw-v21-reloaded", "1");
       window.location.reload();
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
@@ -39,5 +44,35 @@ export function PwaRegister() {
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof Notification === "undefined") return;
+    if (Notification.permission === "granted") {
+      if (authenticated && email) {
+        void ensurePushSubscribed(email);
+      }
+      return;
+    }
+    if (Notification.permission !== "default") return;
+
+    void requestNotificationPermissionAndSubscribe(email);
+    const events = ["pointerdown", "touchstart", "click", "keydown"] as const;
+    const onFirstGesture = () => {
+      void requestNotificationPermissionAndSubscribe(useWallet.getState().accountEmail).then((granted) => {
+        if (granted || Notification.permission !== "default") {
+          for (const ev of events) window.removeEventListener(ev, onFirstGesture, true);
+        }
+      });
+    };
+    for (const ev of events) {
+      window.addEventListener(ev, onFirstGesture, { capture: true, passive: true });
+    }
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, onFirstGesture, true);
+      }
+    };
+  }, [email, authenticated]);
+
   return null;
 }

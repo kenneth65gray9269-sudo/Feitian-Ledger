@@ -144,7 +144,7 @@ export function showLocalWalletNotification(opts: {
   const payload = {
     body: cleanBody,
     icon: "/icon-192.png",
-    badge: "/icon-192.png",
+    badge: "/badge-96.png",
     tag: opts.tag,
     renotify: true,
     data: { url: opts.url || "/wallet/activity" },
@@ -158,7 +158,7 @@ export function showLocalWalletNotification(opts: {
           new Notification(cleanTitle, {
             body: cleanBody,
             icon: "/icon-192.png",
-            badge: "/icon-192.png",
+            badge: "/badge-96.png",
             tag: opts.tag,
           });
           return undefined;
@@ -169,7 +169,7 @@ export function showLocalWalletNotification(opts: {
     new Notification(cleanTitle, {
       body: cleanBody,
       icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      badge: "/badge-96.png",
       tag: opts.tag,
     });
   } catch {

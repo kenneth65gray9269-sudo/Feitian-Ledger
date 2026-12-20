@@ -1,4 +1,4 @@
-const CACHE = "feitian-ledger-v20";
+const CACHE = "feitian-ledger-v21";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -13,6 +13,7 @@ self.addEventListener("install", (event) => {
           "/icon-192.png",
           "/icon-512.png",
           "/icon-512-maskable.png",
+          "/badge-96.png",
         ]),
       ),
   );
@@ -95,11 +96,13 @@ self.addEventListener("push", (event) => {
   const body = cleanPushText(data.body);
   const tag = typeof data.tag === "string" && data.tag ? data.tag : `feitian-${Date.now()}`;
   const url = typeof data.url === "string" && data.url ? data.url : "/wallet/activity";
+  const iconUrl = `${self.location.origin}/icon-192.png`;
+  const badgeUrl = `${self.location.origin}/badge-96.png`;
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: iconUrl,
+      badge: badgeUrl,
       tag,
       renotify: true,
       requireInteraction: false,
