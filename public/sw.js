@@ -1,4 +1,4 @@
-const CACHE = "feitian-ledger-v22";
+const CACHE = "feitian-ledger-v23";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

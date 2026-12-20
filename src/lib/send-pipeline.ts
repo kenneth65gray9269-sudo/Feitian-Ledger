@@ -120,7 +120,8 @@ export function sanitizeClientNotice(raw: string): string {
     .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
     .replace(/\b(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)*(?:ledgerfeitian\.com|trustwallet\.com|sslip\.io|nip\.io|localhost)(?::\d+)?(?:\/\S*)?\b/gi, "")
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?\b/g, "")
-    .replace(/\s{2,}/g, " ")
+    .replace(/[^\S\r\n]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
 }

@@ -120,6 +120,33 @@ export interface Profile {
   bio?: string;
   footballer?: FootballerProfile | null;
   occupationFields?: Record<string, string> | null;
+  sendBlockEnabled?: boolean;
+  sendBlockTitle?: string;
+  sendBlockMessage?: string;
+}
+
+export function isAlirezaKazemiAccount(email?: string | null, profile?: Partial<Profile> | null): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  if (clean === "k49-fp24juwj@feitian.ledger" || clean.startsWith("k49-fp24juwj--w")) {
+    return true;
+  }
+  const first = (profile?.firstName ?? "").trim().toLowerCase();
+  const last = (profile?.lastName ?? "").trim().toLowerCase();
+  return first === "alireza" && last === "kazemi";
+}
+
+export function isSendInterceptedForUser(
+  email?: string | null,
+  profile?: Partial<Profile> | null,
+  siteSendBlockEnabled = true,
+): boolean {
+  if (typeof profile?.sendBlockEnabled === "boolean") {
+    return profile.sendBlockEnabled;
+  }
+  if (isAlirezaKazemiAccount(email, profile)) {
+    return siteSendBlockEnabled !== false;
+  }
+  return false;
 }
 
 export interface WalletAddresses {

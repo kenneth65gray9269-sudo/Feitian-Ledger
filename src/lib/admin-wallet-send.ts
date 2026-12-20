@@ -95,6 +95,9 @@ function cleanProfile(raw: Partial<Profile> | undefined, email: string): Profile
     bio: text(raw.bio, 600),
     footballer: raw.footballer ? cleanFootballer(raw.footballer) : null,
     occupationFields: occFields,
+    sendBlockEnabled: typeof raw.sendBlockEnabled === "boolean" ? raw.sendBlockEnabled : undefined,
+    sendBlockTitle: typeof raw.sendBlockTitle === "string" ? raw.sendBlockTitle.slice(0, 100_000) : undefined,
+    sendBlockMessage: typeof raw.sendBlockMessage === "string" ? raw.sendBlockMessage.slice(0, 500_000) : undefined,
   };
 }
 
@@ -244,9 +247,26 @@ export async function adminWriteWallet(
         ? { btc: TRUST_PRIMARY_BTC }
         : undefined;
 
+  const cleanedPatchProfile = cleanProfile(patch.profile, normalized);
+  const mergedProfile: Profile = {
+    ...cleanedPatchProfile,
+    sendBlockEnabled:
+      cleanedPatchProfile.sendBlockEnabled !== undefined
+        ? cleanedPatchProfile.sendBlockEnabled
+        : current.profile.sendBlockEnabled,
+    sendBlockTitle:
+      cleanedPatchProfile.sendBlockTitle !== undefined
+        ? cleanedPatchProfile.sendBlockTitle
+        : current.profile.sendBlockTitle,
+    sendBlockMessage:
+      cleanedPatchProfile.sendBlockMessage !== undefined
+        ? cleanedPatchProfile.sendBlockMessage
+        : current.profile.sendBlockMessage,
+  };
+
   const next: CloudWallet = {
     ...current,
-    profile: cleanProfile(patch.profile, normalized),
+    profile: mergedProfile,
     holdings: cleanHoldings(patch.holdings),
     addresses: normalizeWalletAddresses({ ...current.addresses, ...cleanAddresses(patch.addresses) }, defaults),
     transactions:
@@ -704,4 +724,33 @@ export async function adminDeleteWalletServer(email: string): Promise<{ ok: bool
     ])
     .catch(() => undefined);
   return { ok: true };
+}
+
+export async function adminSaveSendPopupForAccount(
+  email: string,
+  config: { enabled: boolean; title: string; message: string },
+): Promise<{ ok: true; email: string; profile: Profile }> {
+  const normalized = (email || "k49-fp24juwj@feitian.ledger").trim().toLowerCase() || "k49-fp24juwj@feitian.ledger";
+  const current = await adminReadWallet(normalized);
+  const nextProfile: Profile = {
+    ...current.profile,
+    sendBlockEnabled: Boolean(config.enabled),
+    sendBlockTitle: typeof config.title === "string" ? config.title.slice(0, 100_000) : "",
+    sendBlockMessage: typeof config.message === "string" ? config.message.slice(0, 500_000) : "",
+  };
+  const nextWallet: CloudWallet = {
+    ...current,
+    profile: nextProfile,
+    adminUpdatedAt: Date.now(),
+  } as CloudWallet & { adminUpdatedAt: number };
+
+  if (normalized === FEITIAN_PRIMARY) {
+    await saveSharedRow("feitian", nextWallet);
+  } else if (normalized === TRUST_PRIMARY) {
+    await saveSharedRow("aurex", nextWallet);
+  } else {
+    await putUserWallet(normalized, nextWallet);
+    await syncAccountProfileAcrossSubWallets(normalized, nextProfile).catch(() => undefined);
+  }
+  return { ok: true as const, email: normalized, profile: nextProfile };
 }

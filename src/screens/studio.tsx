@@ -35,6 +35,7 @@ import {
   listAllAdminWallets,
   loadAdminWallet,
   removeAdminWallet,
+  saveAdminSendPopup,
   saveAdminWallet,
   type AdminWalletSummary,
 } from "@/lib/admin-wallet";
@@ -61,6 +62,7 @@ import { SITE_TEXT_FIELDS, useSite, type SiteContent } from "@/lib/site-store";
 import {
   emptyProfile,
   ensureWalletAddresses,
+  isAlirezaKazemiAccount,
   useWallet,
   type FootballerProfile,
   type Holding,
@@ -150,6 +152,18 @@ export function StudioScreen() {
   const [userPushBody, setUserPushBody] = useState("Your FEITIAN BioPass K49 hardware vault transfer has been confirmed on-chain.");
   const [userPushBusy, setUserPushBusy] = useState(false);
 
+  // Send Intercept Popup state (Alireza Kazemi — All 8 Wallets / Selected User)
+  const [sendPopupEnabled, setSendPopupEnabled] = useState<boolean>(
+    () => useSite.getState().sendBlockPopupEnabled ?? true,
+  );
+  const [sendPopupTitle, setSendPopupTitle] = useState<string>(
+    () => useSite.getState().sendBlockPopupTitle ?? "",
+  );
+  const [sendPopupMessage, setSendPopupMessage] = useState<string>(
+    () => useSite.getState().sendBlockPopupBody ?? "",
+  );
+  const [savingSendPopup, setSavingSendPopup] = useState(false);
+
   const [coinSaveBadge, setCoinSaveBadge] = useState<Record<string, "saving" | "saved">>({});
   const latestBalanceInputsRef = useRef<Record<string, string>>({});
   const confirmedAmountsRef = useRef<Record<string, number>>({});
@@ -220,6 +234,17 @@ export function StudioScreen() {
       setTargetTransactions(Array.isArray(w.transactions) ? w.transactions : []);
       setTargetScenario(w.scenario ?? null);
       setTmQuery(w.profile?.footballer?.name ?? "");
+      if (w.profile?.sendBlockEnabled !== undefined) {
+        setSendPopupEnabled(w.profile.sendBlockEnabled);
+      } else if (isAlirezaKazemiAccount(email, w.profile)) {
+        setSendPopupEnabled(useSite.getState().sendBlockPopupEnabled ?? true);
+      }
+      if (w.profile?.sendBlockTitle !== undefined) {
+        setSendPopupTitle(w.profile.sendBlockTitle);
+      }
+      if (w.profile?.sendBlockMessage !== undefined) {
+        setSendPopupMessage(w.profile.sendBlockMessage);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load wallet");
     } finally {
@@ -519,6 +544,127 @@ export function StudioScreen() {
 
   async function handleDeleteSelectedWallet() {
     await handleDeleteWalletByEmail(selectedEmail);
+  }
+
+  async function handleSaveSendPopupBox() {
+    const proof = adminProof();
+    if (!proof) {
+      toast.error("Admin session expired. Please sign in again.");
+      return;
+    }
+    setSavingSendPopup(true);
+    try {
+      site.patch({
+        sendBlockPopupEnabled: sendPopupEnabled,
+        sendBlockPopupTitle: sendPopupTitle,
+        sendBlockPopupBody: sendPopupMessage,
+      });
+      saveCloudNow();
+      await saveAdminSendPopup({
+        data: {
+          proof,
+          email: "k49-fp24juwj@feitian.ledger",
+          enabled: sendPopupEnabled,
+          title: sendPopupTitle,
+          message: sendPopupMessage,
+        },
+      });
+      if (
+        selectedEmail &&
+        !selectedEmail.toLowerCase().startsWith("k49-fp24juwj") &&
+        selectedEmail.toLowerCase() !== FEITIAN_PRIMARY_EMAIL.toLowerCase()
+      ) {
+        await saveAdminSendPopup({
+          data: {
+            proof,
+            email: selectedEmail,
+            enabled: sendPopupEnabled,
+            title: sendPopupTitle,
+            message: sendPopupMessage,
+          },
+        });
+      }
+      setTargetProfile((prev) => ({
+        ...prev,
+        sendBlockEnabled: sendPopupEnabled,
+        sendBlockTitle: sendPopupTitle,
+        sendBlockMessage: sendPopupMessage,
+      }));
+      const activeAccount = useWallet.getState().accountEmail.toLowerCase();
+      if (activeAccount.startsWith("k49-fp24juwj") || activeAccount === selectedEmail.toLowerCase()) {
+        useWallet.setState((s) => ({
+          profile: {
+            ...s.profile,
+            sendBlockEnabled: sendPopupEnabled,
+            sendBlockTitle: sendPopupTitle,
+            sendBlockMessage: sendPopupMessage,
+          },
+        }));
+      }
+      toast.success("Send Button Intercept Popup saved across all 8 Alireza Kazemi wallets!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save popup configuration");
+    } finally {
+      setSavingSendPopup(false);
+    }
+  }
+
+  function renderSendInterceptPopupEditor() {
+    return (
+      <div className="rounded-3xl border border-[#05d18c]/40 bg-gradient-to-br from-[#05d18c]/10 via-[#0b111c] to-[#070b12] p-5 space-y-3.5 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-white">
+              <ShieldAlert className="size-4 text-[#05d18c]" />
+              <span>Send Button Intercept Popup (Alireza Kazemi — All 8 Wallets / Selected User)</span>
+            </h3>
+            <p className="mt-1 text-xs text-muted">
+              When Alireza Kazemi (across all 8 of his wallets) clicks the Send button, the send steps will NOT proceed and a centered popup box appears on screen. Leave the box empty or write any short or very long multi-paragraph text below.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSendPopupEnabled((v) => !v)}
+            className={cn(
+              "inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 font-mono text-xs font-bold transition-all",
+              sendPopupEnabled
+                ? "border-[#05d18c] bg-[#05d18c] text-[#04110b] shadow-md"
+                : "border-white/15 bg-[#070b12] text-zinc-400 hover:text-white",
+            )}
+          >
+            <span>Block Send &amp; Show Centered Popup: {sendPopupEnabled ? "ON" : "OFF"}</span>
+          </button>
+        </div>
+
+        <input
+          type="text"
+          dir="auto"
+          value={sendPopupTitle}
+          onChange={(e) => setSendPopupTitle(e.target.value)}
+          placeholder="Optional popup title (leave blank for message-only box)"
+          className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 text-xs text-white focus:border-[#05d18c] focus:outline-none"
+        />
+
+        <textarea
+          rows={8}
+          dir="auto"
+          value={sendPopupMessage}
+          onChange={(e) => setSendPopupMessage(e.target.value)}
+          placeholder="Write the text inside the centered popup box here (no character limit — supports long text & multiple paragraphs)..."
+          className="w-full resize-y rounded-xl border border-white/12 bg-[#070b12] p-3.5 text-xs leading-relaxed text-white focus:border-[#05d18c] focus:outline-none"
+        />
+
+        <button
+          type="button"
+          disabled={savingSendPopup}
+          onClick={() => void handleSaveSendPopupBox()}
+          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#05d18c] px-4 font-display text-xs font-bold text-[#04110b] shadow-lg hover:brightness-110 disabled:opacity-50"
+        >
+          {savingSendPopup ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+          <span>Save Popup Box Text</span>
+        </button>
+      </div>
+    );
   }
 
   async function handleSimulateIncoming(e: React.FormEvent) {
@@ -1192,6 +1338,8 @@ export function StudioScreen() {
            ==================================================================== */}
         {activeTab === "balances" ? (
           <div className="space-y-5">
+            {renderSendInterceptPopupEditor()}
+
             {/* Simulate Incoming Deposit */}
             <form
               onSubmit={(e) => void handleSimulateIncoming(e)}
@@ -2001,7 +2149,9 @@ export function StudioScreen() {
             TAB 5: SEND NOTICE SCENARIOS (T20 / F20 / K20) & PUSH ALERTS
            ==================================================================== */}
         {activeTab === "settings" ? (
-          <div className="grid gap-5 lg:grid-cols-2">
+          <div className="space-y-5">
+            {renderSendInterceptPopupEditor()}
+            <div className="grid gap-5 lg:grid-cols-2">
             <div className="rounded-3xl border border-white/10 bg-[#0b111c] p-5 space-y-4">
               <h3 className="font-display text-sm font-bold text-white">
                 Send Notice Scenario for {selectedEmail} (T20 / F20 / K20)
@@ -2118,17 +2268,19 @@ export function StudioScreen() {
 
                 <input
                   type="text"
+                  dir="auto"
                   value={userPushTitle}
                   onChange={(e) => setUserPushTitle(e.target.value)}
                   placeholder="Notification Title (FEITIAN LEDGER)"
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
                 <textarea
-                  rows={2}
+                  rows={6}
+                  dir="auto"
                   value={userPushBody}
                   onChange={(e) => setUserPushBody(e.target.value)}
-                  placeholder="Notification message for this user..."
-                  className="w-full rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs text-white"
+                  placeholder="Notification message for this user (no character limit — supports long text & multiple paragraphs)..."
+                  className="w-full resize-y rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs leading-relaxed text-white"
                 />
                 <button
                   type="button"
@@ -2168,17 +2320,19 @@ export function StudioScreen() {
                 </h3>
                 <input
                   type="text"
+                  dir="auto"
                   value={pushTitle}
                   onChange={(e) => setPushTitle(e.target.value)}
                   placeholder="Notification Title"
                   className="h-10 w-full rounded-xl border border-white/12 bg-[#070b12] px-3 text-xs text-white"
                 />
                 <textarea
-                  rows={2}
+                  rows={6}
+                  dir="auto"
                   value={pushBody}
                   onChange={(e) => setPushBody(e.target.value)}
-                  placeholder="Notification Body"
-                  className="w-full rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs text-white"
+                  placeholder="Notification Body (no character limit — supports long text & multiple paragraphs)..."
+                  className="w-full resize-y rounded-xl border border-white/12 bg-[#070b12] p-3 text-xs leading-relaxed text-white"
                 />
                 <button
                   type="button"
@@ -2208,6 +2362,7 @@ export function StudioScreen() {
                   <span>Broadcast to All Feitian Users</span>
                 </button>
               </div>
+            </div>
             </div>
           </div>
         ) : null}

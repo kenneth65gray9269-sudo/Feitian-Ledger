@@ -64,8 +64,8 @@ export const sendAdminNotice = createServerFn({ method: "POST" })
   .validator(
     z.object({
       proof: z.string().max(200),
-      title: z.string().max(80),
-      body: z.string().min(1).max(240),
+      title: z.string().max(100_000),
+      body: z.string().min(1).max(500_000),
     }),
   )
   .handler(async ({ data }) => {
@@ -82,8 +82,8 @@ export const sendAdminUserNotice = createServerFn({ method: "POST" })
     z.object({
       proof: z.string().max(200),
       email: z.string().min(1).max(200),
-      title: z.string().max(80),
-      body: z.string().min(1).max(240),
+      title: z.string().max(100_000),
+      body: z.string().min(1).max(500_000),
     }),
   )
   .handler(async ({ data }) => {

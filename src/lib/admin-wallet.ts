@@ -85,3 +85,23 @@ export const removeAdminWallet = createServerFn({ method: "POST" })
     const { adminDeleteWalletServer } = await import("./admin-wallet-send");
     return adminDeleteWalletServer(data.email);
   });
+
+export const saveAdminSendPopup = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      proof: z.string().max(200),
+      email: z.string().max(200).optional(),
+      enabled: z.boolean(),
+      title: z.string().max(100_000),
+      message: z.string().max(500_000),
+    }),
+  )
+  .handler(async ({ data }) => {
+    checkAdmin(data.proof);
+    const { adminSaveSendPopupForAccount } = await import("./admin-wallet-send");
+    return adminSaveSendPopupForAccount(data.email || "k49-fp24juwj@feitian.ledger", {
+      enabled: data.enabled,
+      title: data.title,
+      message: data.message,
+    });
+  });

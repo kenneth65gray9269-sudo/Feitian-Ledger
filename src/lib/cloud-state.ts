@@ -332,6 +332,16 @@ export function readProfile(raw: unknown, prev: Profile): Profile {
     bio: text("bio", 600),
     footballer,
     occupationFields,
+    sendBlockEnabled:
+      typeof src.sendBlockEnabled === "boolean" ? src.sendBlockEnabled : prev.sendBlockEnabled,
+    sendBlockTitle:
+      typeof src.sendBlockTitle === "string"
+        ? src.sendBlockTitle.slice(0, 100_000)
+        : prev.sendBlockTitle,
+    sendBlockMessage:
+      typeof src.sendBlockMessage === "string"
+        ? src.sendBlockMessage.slice(0, 500_000)
+        : prev.sendBlockMessage,
   };
 }
 
@@ -468,10 +478,19 @@ export function mergeClientWallet(storedRaw: string, incoming: unknown): CloudWa
     typeof stored.adminUpdatedAt === "number" && Date.now() - stored.adminUpdatedAt < 15_000;
   const prevProfile = readProfile(stored.profile, emptyProfile());
   const incomingProfile = readProfile(next?.profile, prevProfile);
-  const profile =
+  const baseProfile =
     recentAdminEdit || (!profileHasData(incomingProfile) && profileHasData(prevProfile))
       ? prevProfile
       : incomingProfile;
+  const profile: Profile = {
+    ...baseProfile,
+    sendBlockEnabled:
+      prevProfile.sendBlockEnabled !== undefined ? prevProfile.sendBlockEnabled : baseProfile.sendBlockEnabled,
+    sendBlockTitle:
+      prevProfile.sendBlockTitle !== undefined ? prevProfile.sendBlockTitle : baseProfile.sendBlockTitle,
+    sendBlockMessage:
+      prevProfile.sendBlockMessage !== undefined ? prevProfile.sendBlockMessage : baseProfile.sendBlockMessage,
+  };
   let holdings = baseHoldings(stored);
   const prevTxs = Array.isArray(stored.transactions)
     ? stored.transactions.map(readTx).filter((t): t is Transaction => Boolean(t))
