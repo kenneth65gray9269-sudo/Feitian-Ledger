@@ -115,3 +115,15 @@ export const mutatePendingTransferFn = createServerFn({ method: "POST" })
       action: data.action,
     });
   });
+
+export const lookupOnChainExplorer = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      query: z.string().trim().min(1).max(200),
+      chainHint: z.string().trim().max(40).optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const { lookupExplorerEntity } = await import("./transfer-send");
+    return lookupExplorerEntity(data.query, data.chainHint);
+  });

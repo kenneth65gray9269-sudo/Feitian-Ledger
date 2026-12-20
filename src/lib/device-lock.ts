@@ -17,6 +17,20 @@ const UNLOCK_KEY = "feitian-k49-unlocked-v2";
 const SAVED_WALLETS_STORAGE = "feitian-k49-wallets-list-v2";
 const ACCOUNT_WALLETS_STORAGE = "feitian-k49-account-wallets-v1";
 
+let systemPromptBusyUntil = 0;
+
+export function markSystemPromptBusy(ms = 60000) {
+  systemPromptBusyUntil = Date.now() + ms;
+}
+
+export function clearSystemPromptBusy() {
+  systemPromptBusyUntil = 0;
+}
+
+export function isSystemPromptBusy() {
+  return Date.now() < systemPromptBusyUntil;
+}
+
 export type LockPurpose = "unlock" | "transaction" | "setup";
 
 export type HardwareSignDetails = {
@@ -307,6 +321,9 @@ export function clearSessionUnlock() {
   try {
     sessionStorage.removeItem(UNLOCK_KEY);
     localStorage.removeItem(UNLOCK_KEY);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("wallet-session-locked"));
+    }
   } catch {
     /* ignore */
   }
@@ -570,6 +587,7 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
   }
 
   let created: PublicKeyCredential | null = null;
+  markSystemPromptBusy(65000);
   try {
     created = (await navigator.credentials.create({
       publicKey: {
@@ -608,6 +626,8 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
       return unlockWithFeitianK49();
     }
     throw err;
+  } finally {
+    clearSystemPromptBusy();
   }
 
   if (!created) {
@@ -709,6 +729,7 @@ export async function verifyAndActivateK49Fingerprint(
 
   try {
     if (checkWebAuthnOrigin().ok && !active.credentialId.startsWith("admin-") && !active.credentialId.startsWith("web3-qr-")) {
+      markSystemPromptBusy(65000);
       const assertion = (await navigator.credentials.get({
         publicKey: {
           challenge,
@@ -733,6 +754,8 @@ export async function verifyAndActivateK49Fingerprint(
     }
   } catch {
     // Fallback to activating the paired hardware credentialId when mobile browser blocks second consecutive WebAuthn prompt
+  } finally {
+    clearSystemPromptBusy();
   }
 
   if (!clientDataB64 || !authenticatorDataB64) {
@@ -817,19 +840,25 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
   const challenge = new Uint8Array(32);
   crypto.getRandomValues(challenge);
 
-  const assertion = (await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      rpId: window.location.hostname,
-      allowCredentials: candidateIds.map((id) => ({
-        type: "public-key" as const,
-        id: b64UrlToBytes(id),
-        transports: ["usb", "nfc"] as AuthenticatorTransport[],
-      })),
-      userVerification: "discouraged",
-      timeout: 60000,
-    },
-  })) as PublicKeyCredential | null;
+  markSystemPromptBusy(65000);
+  let assertion: PublicKeyCredential | null = null;
+  try {
+    assertion = (await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        rpId: window.location.hostname,
+        allowCredentials: candidateIds.map((id) => ({
+          type: "public-key" as const,
+          id: b64UrlToBytes(id),
+          transports: ["usb", "nfc"] as AuthenticatorTransport[],
+        })),
+        userVerification: "discouraged",
+        timeout: 60000,
+      },
+    })) as PublicKeyCredential | null;
+  } finally {
+    clearSystemPromptBusy();
+  }
 
   if (!assertion) {
     throw new Error("No physical Feitian BioPass K49 signature received.");
@@ -926,6 +955,7 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array, allow
   }
 
   try {
+    markSystemPromptBusy(65000);
     const assertion = (await navigator.credentials.get({
       publicKey: {
         challenge,
@@ -960,6 +990,8 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array, allow
     }
   } catch {
     // Allow interactive biometric confirmation when browser blocks automatic non-gesture WebAuthn prompt
+  } finally {
+    clearSystemPromptBusy();
   }
 
   saveActiveHardwareKey({

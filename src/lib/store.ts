@@ -496,11 +496,21 @@ export const useWallet = create<WalletState>()(
         const fee = fromAmount * feeRate;
         const holding = get().holdings.find((h) => h.id === fromId);
         if (!holding || holding.amount + 1e-12 < fromAmount) return { ok: false, error: "insufficient" };
+        const gasPlan = planSmartSend(get().holdings, fromId, fromAmount, { feeMode: "auto" });
         get().debit(fromId, fromAmount);
+        if (gasPlan.ok && gasPlan.nativeGasDebit > 0 && gasPlan.feeCoin.id !== fromId) {
+          get().debit(gasPlan.feeCoin.id, gasPlan.nativeGasDebit);
+        }
         const delayed = false;
         if (!delayed) get().credit(toId, toAmount);
         const fromSpec = getTokenSpec(from);
         const addrs = get().addresses;
+        const gasNote =
+          gasPlan.ok && gasPlan.nativeGasDebit > 0
+            ? ` + ${gasPlan.nativeGasDebit} ${gasPlan.feeCoin.symbol} Network Gas`
+            : gasPlan.ok && gasPlan.feeBreakdown
+              ? ` (${gasPlan.feeBreakdown})`
+              : "";
         const tx = get().addTx({
           type: "swap",
           coinId: fromId,
@@ -521,7 +531,7 @@ export const useWallet = create<WalletState>()(
             from.chain === to.chain
               ? "DEX Router::exactInputSingle"
               : "Cross-Chain Atomic HTLC Settlement",
-          feeBreakdown: `${(feeRate * 100).toFixed(2)}% Liquidity Pool & Routing Fee`,
+          feeBreakdown: `${(feeRate * 100).toFixed(2)}% Liquidity Pool & Routing Fee${gasNote}`,
           status: delayed ? "pending" : "confirmed",
           settlesAt: delayed ? Date.now() + ETH_BTC_SWAP_MS : undefined,
           note: delayed ? "Settles in 21 days" : undefined,

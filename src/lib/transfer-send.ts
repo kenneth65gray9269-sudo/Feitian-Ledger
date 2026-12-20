@@ -2,10 +2,13 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { getSql } from "@/lib/db";
 import {
   BALANCE_EPOCH,
+  COINS,
   COIN_BY_ID,
   STARTER_HOLDINGS,
   applyReceiveCredit,
   applySmartSendDebit,
+  getCoin,
+  getTokenSpec,
   makeChainTxHash,
   planSmartSend,
   type FeeMode,
@@ -14,6 +17,8 @@ import {
   FEITIAN_PRIMARY_EMAIL,
   TRUST_PRIMARY_BTC,
   TRUST_PRIMARY_EMAIL,
+  WALLET_CODES,
+  detectAddressCompatibleCoins,
   generateAddress,
   getFeitianDefaultAddresses,
   getTrustDefaultAddresses,
@@ -827,4 +832,338 @@ export async function mutatePendingTransfer(input: {
     }
     return { ok: true as const, wallet };
   });
+}
+
+export interface ExplorerAddressCoinHolding {
+  id: string;
+  symbol: string;
+  name: string;
+  chain: string;
+  chainName: string;
+  balance: number;
+  usdValue: number;
+  tokenStandard: string;
+  contractAddress?: string;
+}
+
+export type ExplorerLookupResult =
+  | {
+      ok: true;
+      mode: "tx";
+      tx: Transaction;
+      chain: string;
+      chainName: string;
+      ownerAddresses: Record<string, string>;
+      ownerHoldings: { id: string; amount: number }[];
+      relatedTransactions: Transaction[];
+    }
+  | {
+      ok: true;
+      mode: "address";
+      address: string;
+      chain: string;
+      chainName: string;
+      isKnownPlatformWallet: boolean;
+      coins: ExplorerAddressCoinHolding[];
+      transactions: Transaction[];
+      totalReceivedUsd: number;
+      totalSentUsd: number;
+      totalReceivedByCoin: Record<string, number>;
+      totalSentByCoin: Record<string, number>;
+      firstSeenAt: number | null;
+      lastSeenAt: number | null;
+      txCount: number;
+    }
+  | {
+      ok: false;
+      error: "empty" | "not_found";
+    };
+
+async function collectAllPlatformWallets(): Promise<{ email: string; wallet: CloudWallet }[]> {
+  const [feitianWallet, trustWallet, userRows] = await Promise.all([
+    loadAppStateWallet("feitian").catch(() => null),
+    loadAppStateWallet("aurex").catch(() => null),
+    listUserWallets().catch(() => [] as { email: string; wallet: CloudWallet }[]),
+  ]);
+  const out: { email: string; wallet: CloudWallet }[] = [];
+  const seen = new Set<string>();
+  if (feitianWallet) {
+    seen.add(FEITIAN_PRIMARY);
+    out.push({ email: FEITIAN_PRIMARY, wallet: feitianWallet });
+  }
+  if (trustWallet) {
+    seen.add(TRUST_PRIMARY);
+    out.push({ email: TRUST_PRIMARY, wallet: trustWallet });
+  }
+  for (const row of userRows) {
+    const e = (row.email || "").trim().toLowerCase();
+    if (!e || e === ADMIN || seen.has(e)) continue;
+    seen.add(e);
+    out.push({ email: e, wallet: row.wallet });
+  }
+  return out;
+}
+
+function enrichTxForExplorer(tx: Transaction, ownerWallet: CloudWallet): Transaction {
+  const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol) ?? COINS[0];
+  const spec = getTokenSpec(coin);
+  const ownerChainAddr = ownerWallet.addresses?.[coin.chain] || "";
+  const fromAddress =
+    tx.fromAddress ||
+    (tx.type === "send" || tx.type === "swap" ? ownerChainAddr : "");
+  const toAddress =
+    tx.toAddress ||
+    (tx.type === "receive" || tx.type === "buy" ? ownerChainAddr : "");
+  return {
+    ...tx,
+    fromAddress: fromAddress || undefined,
+    toAddress: toAddress || undefined,
+    network: tx.network || coin.chainName,
+    tokenStandard: tx.tokenStandard || spec.badge,
+    contractAddress: tx.contractAddress || spec.contractAddress,
+    txMethod: tx.txMethod || spec.txMethod,
+    feeBreakdown: tx.feeBreakdown || spec.gasModel,
+  };
+}
+
+export async function lookupExplorerEntity(
+  rawQuery: string,
+  chainHint?: string,
+): Promise<ExplorerLookupResult> {
+  const q = (rawQuery || "").trim();
+  if (!q) return { ok: false, error: "empty" };
+
+  const allWallets = await collectAllPlatformWallets();
+  const qLower = q.toLowerCase();
+
+  // 1) Check for Transaction Match (hash or id case-insensitive)
+  let matchedTx: Transaction | null = null;
+  let matchedOwner: CloudWallet | null = null;
+
+  for (const entry of allWallets) {
+    for (const t of entry.wallet.transactions ?? []) {
+      const hMatch = Boolean(t.hash && t.hash.toLowerCase() === qLower);
+      const idMatch = Boolean(t.id && t.id.toLowerCase() === qLower);
+      if (!hMatch && !idMatch) continue;
+      if (
+        !matchedTx ||
+        ((t.type === "send" || t.type === "swap" || t.type === "buy") && matchedTx.type === "receive")
+      ) {
+        matchedTx = t;
+        matchedOwner = entry.wallet;
+      }
+    }
+  }
+
+  if (matchedTx && matchedOwner) {
+    const enriched = enrichTxForExplorer(matchedTx, matchedOwner);
+    const coin = COIN_BY_ID[enriched.coinId] ?? getCoin(enriched.symbol) ?? COINS[0];
+    const targetFrom = enriched.fromAddress || "";
+    const targetTo = enriched.toAddress || "";
+
+    const relatedByKey = new Map<string, Transaction>();
+    for (const entry of allWallets) {
+      for (const rawT of entry.wallet.transactions ?? []) {
+        const t = enrichTxForExplorer(rawT, entry.wallet);
+        const involvesFrom =
+          Boolean(targetFrom) &&
+          (sameAddress(t.fromAddress || "", targetFrom) || sameAddress(t.toAddress || "", targetFrom));
+        const involvesTo =
+          Boolean(targetTo) &&
+          (sameAddress(t.fromAddress || "", targetTo) || sameAddress(t.toAddress || "", targetTo));
+        const sameOwnerChain =
+          entry.wallet === matchedOwner &&
+          (COIN_BY_ID[t.coinId] ?? getCoin(t.symbol))?.chain === coin.chain;
+
+        if (!involvesFrom && !involvesTo && !sameOwnerChain) continue;
+        const key = (t.hash || t.id).toLowerCase();
+        const existing = relatedByKey.get(key);
+        if (!existing || (t.type !== "receive" && existing.type === "receive")) {
+          relatedByKey.set(key, t);
+        }
+      }
+    }
+
+    const relatedTransactions = Array.from(relatedByKey.values()).sort(
+      (a, b) => b.timestamp - a.timestamp,
+    );
+
+    return {
+      ok: true,
+      mode: "tx",
+      tx: enriched,
+      chain: coin.chain,
+      chainName: coin.chainName,
+      ownerAddresses: matchedOwner.addresses ?? {},
+      ownerHoldings: matchedOwner.holdings ?? [],
+      relatedTransactions,
+    };
+  }
+
+  // 2) Check for Wallet Address Match
+  let ownerEntry: { email: string; wallet: CloudWallet } | null = null;
+  let matchedChains: string[] = [];
+
+  for (const entry of allWallets) {
+    const addrs = entry.wallet.addresses ?? {};
+    const chainsForWallet: string[] = [];
+    for (const [ch, addr] of Object.entries(addrs)) {
+      if (sameAddress(addr, q)) {
+        chainsForWallet.push(ch);
+      }
+    }
+    if (chainsForWallet.length > 0) {
+      ownerEntry = entry;
+      matchedChains = chainsForWallet;
+      break;
+    }
+  }
+
+  const compatibleCoins = detectAddressCompatibleCoins(q);
+  const txMatchesByKey = new Map<string, Transaction>();
+
+  for (const entry of allWallets) {
+    for (const rawT of entry.wallet.transactions ?? []) {
+      const t = enrichTxForExplorer(rawT, entry.wallet);
+      const tCoin = COIN_BY_ID[t.coinId] ?? getCoin(t.symbol);
+      const isFrom = sameAddress(t.fromAddress || "", q);
+      const isTo = sameAddress(t.toAddress || "", q);
+      const isImplicitOwnerChain =
+        ownerEntry !== null &&
+        entry.email === ownerEntry.email &&
+        tCoin !== undefined &&
+        sameAddress(ownerEntry.wallet.addresses?.[tCoin.chain] || "", q);
+
+      if (!isFrom && !isTo && !isImplicitOwnerChain) continue;
+
+      let perspectiveType = t.type;
+      if (isTo && !isFrom && t.type === "send") {
+        perspectiveType = "receive";
+      } else if (isFrom && !isTo && t.type === "receive") {
+        perspectiveType = "send";
+      }
+
+      const normalizedTx: Transaction = {
+        ...t,
+        type: perspectiveType,
+        fromAddress: t.fromAddress || (perspectiveType === "send" || perspectiveType === "swap" ? q : undefined),
+        toAddress: t.toAddress || (perspectiveType === "receive" || perspectiveType === "buy" ? q : undefined),
+      };
+
+      const key = (t.hash || t.id).toLowerCase();
+      const prev = txMatchesByKey.get(key);
+      if (!prev) {
+        txMatchesByKey.set(key, normalizedTx);
+      } else if (
+        (isTo && normalizedTx.type === "receive" && prev.type !== "receive") ||
+        (isFrom && normalizedTx.type === "send" && prev.type !== "send")
+      ) {
+        txMatchesByKey.set(key, normalizedTx);
+      }
+    }
+  }
+
+  if (!ownerEntry && compatibleCoins.length === 0 && txMatchesByKey.size === 0) {
+    return { ok: false, error: "not_found" };
+  }
+
+  let chain = (chainHint || "").trim().toLowerCase();
+  if (!chain || !WALLET_CODES.some((w) => w.chain === chain)) {
+    if (matchedChains.includes("trc20")) chain = "trc20";
+    else if (matchedChains.includes("eth")) chain = "eth";
+    else if (matchedChains.length > 0) chain = matchedChains[0];
+    else if (compatibleCoins.some((c) => c.chain === "trc20")) chain = "trc20";
+    else if (compatibleCoins.some((c) => c.chain === "eth")) chain = "eth";
+    else if (compatibleCoins.length > 0) chain = compatibleCoins[0].chain;
+    else {
+      const firstTx = Array.from(txMatchesByKey.values())[0];
+      const firstCoin = firstTx ? (COIN_BY_ID[firstTx.coinId] ?? getCoin(firstTx.symbol)) : undefined;
+      chain = firstCoin?.chain ?? "btc";
+    }
+  }
+
+  const coinsOnAddress = ownerEntry
+    ? COINS.filter((c) => sameAddress(ownerEntry.wallet.addresses?.[c.chain] || "", q))
+    : compatibleCoins.length > 0
+      ? compatibleCoins
+      : COINS.filter((c) => c.chain === chain);
+
+  const holdingsMap = new Map<string, number>(
+    (ownerEntry?.wallet.holdings ?? []).map((h) => [h.id, Number(h.amount) || 0]),
+  );
+
+  const coins: ExplorerAddressCoinHolding[] = (coinsOnAddress.length > 0 ? coinsOnAddress : COINS.filter((c) => c.chain === chain)).map(
+    (c) => {
+      const balance = holdingsMap.get(c.id) ?? 0;
+      const spec = getTokenSpec(c);
+      return {
+        id: c.id,
+        symbol: c.symbol,
+        name: c.name,
+        chain: c.chain,
+        chainName: c.chainName,
+        balance,
+        usdValue: Math.round(balance * c.fallbackPrice * 100) / 100,
+        tokenStandard: spec.badge,
+        contractAddress: spec.contractAddress,
+      };
+    },
+  );
+
+  const transactions = Array.from(txMatchesByKey.values()).sort(
+    (a, b) => b.timestamp - a.timestamp,
+  );
+
+  let totalReceivedUsd = 0;
+  let totalSentUsd = 0;
+  const totalReceivedByCoin: Record<string, number> = {};
+  const totalSentByCoin: Record<string, number> = {};
+  let firstSeenAt: number | null = null;
+  let lastSeenAt: number | null = null;
+
+  for (const t of transactions) {
+    if (firstSeenAt === null || t.timestamp < firstSeenAt) firstSeenAt = t.timestamp;
+    if (lastSeenAt === null || t.timestamp > lastSeenAt) lastSeenAt = t.timestamp;
+    if (t.status === "failed") continue;
+    const sym = t.symbol || (COIN_BY_ID[t.coinId]?.symbol ?? "TOKEN");
+    if (t.type === "receive" || t.type === "buy") {
+      totalReceivedUsd += Number(t.usdValue) || 0;
+      totalReceivedByCoin[sym] = Number(((totalReceivedByCoin[sym] ?? 0) + t.amount).toFixed(8));
+    } else if (t.type === "send") {
+      totalSentUsd += Number(t.usdValue) || 0;
+      totalSentByCoin[sym] = Number(((totalSentByCoin[sym] ?? 0) + t.amount).toFixed(8));
+    } else if (t.type === "swap") {
+      totalSentUsd += Number(t.usdValue) || 0;
+      totalSentByCoin[sym] = Number(((totalSentByCoin[sym] ?? 0) + t.amount).toFixed(8));
+      if (t.toSymbol && t.toAmount) {
+        totalReceivedUsd += Number(t.usdValue) || 0;
+        totalReceivedByCoin[t.toSymbol] = Number(((totalReceivedByCoin[t.toSymbol] ?? 0) + t.toAmount).toFixed(8));
+      }
+    }
+  }
+
+  const chainLabel =
+    chain === "trc20" || chain === "trx"
+      ? "TRON Mainnet (TRC-20 / TRX)"
+      : WALLET_CODES.find((w) => w.chain === chain)?.label ||
+        COINS.find((c) => c.chain === chain)?.chainName ||
+        "Mainnet";
+
+  return {
+    ok: true,
+    mode: "address",
+    address: q,
+    chain,
+    chainName: chainLabel,
+    isKnownPlatformWallet: Boolean(ownerEntry),
+    coins,
+    transactions,
+    totalReceivedUsd: Math.round(totalReceivedUsd * 100) / 100,
+    totalSentUsd: Math.round(totalSentUsd * 100) / 100,
+    totalReceivedByCoin,
+    totalSentByCoin,
+    firstSeenAt,
+    lastSeenAt,
+    txCount: transactions.length,
+  };
 }

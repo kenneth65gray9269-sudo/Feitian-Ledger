@@ -520,32 +520,15 @@ export function WalletSettingsScreen() {
           <section className="rounded-2xl border border-white/10 bg-[#211e41] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-sm font-bold text-white">Hardware Enclave Auto-Lock Timer</h2>
+                <h2 className="font-display text-sm font-bold text-white">Hardware Enclave Auto-Lock Policy</h2>
                 <p className="text-xs text-muted">
-                  Automatically lock FIDO2 biometric session after workstation inactivity.
+                  Mandatory instant lock: Leaving the wallet even for 1 second locks the session and requires re-verification.
                 </p>
               </div>
-              <select
-                defaultValue={typeof window !== "undefined" ? localStorage.getItem("feitian-auto-lock-mins") || "15" : "15"}
-                onChange={(e) => {
-                  try {
-                    localStorage.setItem("feitian-auto-lock-mins", e.target.value);
-                  } catch {
-                    /* ignore */
-                  }
-                  toast.success(
-                    `Hardware enclave auto-lock set to ${e.target.value === "0" ? "Immediate" : e.target.value === "never" ? "Never" : `${e.target.value} minutes`}`,
-                  );
-                }}
-                className="h-9 rounded-xl border border-white/12 bg-[#191730] px-3 font-mono text-xs font-semibold text-emerald-300 outline-none"
-              >
-                <option value="0">Immediate</option>
-                <option value="1">1 Minute</option>
-                <option value="5">5 Minutes</option>
-                <option value="15">15 Minutes</option>
-                <option value="30">30 Minutes</option>
-                <option value="never">Never</option>
-              </select>
+              <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 font-mono text-xs font-bold text-emerald-300">
+                <ShieldCheck className="size-3.5" />
+                <span>Mandatory Instant Lock (Locks immediately on exit)</span>
+              </span>
             </div>
           </section>
 

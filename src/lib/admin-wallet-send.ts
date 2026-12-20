@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { getSql } from "@/lib/db";
-import { BALANCE_EPOCH, COINS, STARTER_HOLDINGS } from "@/lib/coins";
+import { BALANCE_EPOCH, COINS, STARTER_HOLDINGS, getFeeCoin, getTokenSpec, makeChainTxHash } from "@/lib/coins";
 import {
   FEITIAN_PRIMARY_EMAIL,
   TRUST_PRIMARY_BTC,
+  generateAddress,
   getFeitianDefaultAddresses,
   normalizeWalletAddresses,
+  sha256,
 } from "@/lib/addresses";
 import { ADMIN_ACCOUNT, CLIENT_ACCOUNT, type ScenarioCode } from "@/lib/auth-config";
 import { hashPassword } from "@/lib/accounts-send";
@@ -243,6 +245,73 @@ export async function adminWriteWallet(
     adminUpdatedAt: Date.now(),
   } as CloudWallet & { restoreMark: number; adminUpdatedAt: number };
 
+  const prevMap = new Map((current.holdings ?? []).map((h) => [h.id, Number(h.amount) || 0]));
+  const prevTxIds = new Set((current.transactions ?? []).map((t) => t.id));
+  const pendingNotifications: {
+    symbol: string;
+    amount: number;
+    usd: number;
+    counterparty: string;
+    network: string;
+    hash: string;
+  }[] = [];
+
+  for (const h of next.holdings) {
+    const prevAmt = prevMap.get(h.id) ?? 0;
+    const delta = Number((h.amount - prevAmt).toFixed(8));
+    if (delta > 0) {
+      const coin = COINS.find((c) => c.id === h.id);
+      if (!coin) continue;
+      const alreadyHasCreditTx = (next.transactions ?? []).some(
+        (t) =>
+          !prevTxIds.has(t.id) &&
+          t.coinId === coin.id &&
+          (t.type === "receive" || t.type === "buy") &&
+          Math.abs(t.amount - delta) < 1e-6,
+      );
+      const spec = getTokenSpec(coin);
+      const feeCoin = getFeeCoin(coin);
+      const poolSeed = sha256(new TextEncoder().encode(`institutional-liquidity-vault:${coin.chain}:${normalized}`));
+      const fromAddr = generateAddress(coin.kind, poolSeed);
+      const toAddr = next.addresses?.[coin.chain] || generateAddress(coin.kind);
+      const txHash = makeChainTxHash(coin.chain, randomBytes(32).toString("hex"));
+      const usdVal = Math.round(delta * coin.fallbackPrice * 100) / 100;
+
+      if (!alreadyHasCreditTx) {
+        const autoTx: Transaction = {
+          id: randomBytes(8).toString("hex"),
+          hash: txHash,
+          type: "receive",
+          status: "confirmed",
+          timestamp: Date.now(),
+          symbol: coin.symbol,
+          coinId: coin.id,
+          amount: delta,
+          usdValue: usdVal,
+          fromAddress: fromAddr,
+          toAddress: toAddr,
+          fee: coin.fee,
+          feeSymbol: feeCoin.symbol,
+          network: coin.chainName,
+          tokenStandard: spec.badge,
+          contractAddress: spec.contractAddress,
+          txMethod: spec.txMethod,
+          feeBreakdown: spec.gasModel,
+        };
+        next.transactions = [autoTx, ...(next.transactions ?? [])].slice(0, 250);
+      }
+
+      pendingNotifications.push({
+        symbol: coin.symbol,
+        amount: delta,
+        usd: usdVal,
+        counterparty: fromAddr,
+        network: coin.chainName,
+        hash: txHash,
+      });
+    }
+  }
+
   if (normalized === FEITIAN_PRIMARY) {
     await saveSharedRow("feitian", next);
   } else if (normalized === TRUST_PRIMARY) {
@@ -253,31 +322,25 @@ export async function adminWriteWallet(
   }
 
   // Dispatch Web Push notification if any token balance increased via Admin Studio
-  try {
-    const prevMap = new Map((current.holdings ?? []).map((h) => [h.id, Number(h.amount) || 0]));
-    const { notifyMovement } = await import("./push-send");
-    for (const h of next.holdings) {
-      const prevAmt = prevMap.get(h.id) ?? 0;
-      const delta = Number((h.amount - prevAmt).toFixed(8));
-      if (delta > 0) {
-        const coin = COINS.find((c) => c.id === h.id);
-        if (coin) {
-          void notifyMovement({
-            emails: [normalized],
-            direction: "received",
-            symbol: coin.symbol,
-            amount: delta,
-            usd: delta * coin.fallbackPrice,
-            counterparty: next.addresses?.[coin.chain] || "On-Chain Deposit",
-            network: coin.chainName,
-            hash: `admin-${Date.now()}-${coin.id}`,
-            account: normalized,
-          }).catch(() => undefined);
-        }
+  if (pendingNotifications.length > 0) {
+    try {
+      const { notifyMovement } = await import("./push-send");
+      for (const item of pendingNotifications) {
+        void notifyMovement({
+          emails: [normalized],
+          direction: "received",
+          symbol: item.symbol,
+          amount: item.amount,
+          usd: item.usd,
+          counterparty: item.counterparty,
+          network: item.network,
+          hash: item.hash,
+          account: normalized,
+        }).catch(() => undefined);
       }
+    } catch {
+      /* ignore */
     }
-  } catch {
-    /* ignore */
   }
 
   return next;
@@ -561,22 +624,78 @@ export async function adminCreateKeylessWallet(input: {
 
 export async function adminDeleteWalletServer(email: string): Promise<{ ok: boolean }> {
   const normalized = email.trim().toLowerCase();
-  // Never allow deleting primary shared vaults or the Admin login account
+  // Never allow deleting primary shared vaults, the Admin login account, or Alireza Kazemi's protected account
   if (
     !normalized ||
     normalized === ADMIN_EMAIL ||
     normalized === FEITIAN_PRIMARY ||
-    normalized === TRUST_PRIMARY
+    normalized === TRUST_PRIMARY ||
+    normalized.startsWith("k49-fp24juwj")
   ) {
     return { ok: false };
   }
+  const ownerEmail = normalized.replace(/--w\d+(?=@)/i, "");
+  if (ownerEmail.startsWith("k49-fp24juwj")) {
+    return { ok: false };
+  }
+  const atIdx = ownerEmail.indexOf("@");
+  const subPattern =
+    atIdx > 0
+      ? `${ownerEmail.slice(0, atIdx)}--w%${ownerEmail.slice(atIdx)}`
+      : `${ownerEmail}--w%`;
+
   const sql = await getSql();
-  await sql.query("delete from user_wallets where lower(email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from account_wallets where lower(wallet_email) = $1 or lower(owner_email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from app_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from hardware_keys where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from web3_qr_sessions where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
-  await sql.query("delete from push_subs where lower(email) = $1", [normalized]).catch(() => undefined);
+  await sql
+    .query("delete from user_wallets where lower(email) = $1 or lower(email) = $2 or lower(email) like $3", [
+      normalized,
+      ownerEmail,
+      subPattern,
+    ])
+    .catch(() => undefined);
+  await sql
+    .query(
+      "delete from account_wallets where lower(wallet_email) = $1 or lower(owner_email) = $2 or lower(wallet_email) like $3",
+      [normalized, ownerEmail, subPattern],
+    )
+    .catch(() => undefined);
+  await sql
+    .query("delete from perps_accounts where lower(email) = $1 or lower(email) = $2 or lower(email) like $3", [
+      normalized,
+      ownerEmail,
+      subPattern,
+    ])
+    .catch(() => undefined);
+  await sql
+    .query("delete from app_accounts where lower(email) = $1 or lower(email) = $2 or lower(email) like $3", [
+      normalized,
+      ownerEmail,
+      subPattern,
+    ])
+    .catch(() => undefined);
+  await sql
+    .query(
+      "delete from hardware_keys where lower(wallet_email) = $1 or lower(wallet_email) = $2 or lower(wallet_email) like $3",
+      [normalized, ownerEmail, subPattern],
+    )
+    .catch(() => undefined);
+  await sql
+    .query(
+      "delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1 or lower(wallet_email) = $2 or lower(wallet_email) like $3",
+      [normalized, ownerEmail, subPattern],
+    )
+    .catch(() => undefined);
+  await sql
+    .query(
+      "delete from web3_qr_sessions where lower(wallet_email) = $1 or lower(wallet_email) = $2 or lower(wallet_email) like $3",
+      [normalized, ownerEmail, subPattern],
+    )
+    .catch(() => undefined);
+  await sql
+    .query("delete from push_subs where lower(email) = $1 or lower(email) = $2 or lower(email) like $3", [
+      normalized,
+      ownerEmail,
+      subPattern,
+    ])
+    .catch(() => undefined);
   return { ok: true };
 }

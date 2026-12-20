@@ -5,7 +5,7 @@ import { CLIENT_ACCOUNT } from "@/lib/auth-config";
 import { BALANCE_EPOCH, COINS, STARTER_HOLDINGS } from "@/lib/coins";
 import { hashPassword } from "@/lib/accounts-send";
 import { cleanFootballer, readProfile, type CloudWallet } from "@/lib/cloud-state";
-import { ensureUserWallet, putUserWallet } from "@/lib/user-wallet-send";
+import { ensureUserWallet, putUserWallet, syncAccountProfileAcrossSubWallets } from "@/lib/user-wallet-send";
 import { emptyProfile, type Profile } from "@/lib/store";
 
 const FEITIAN_PRIMARY = FEITIAN_PRIMARY_EMAIL.toLowerCase();
@@ -173,6 +173,12 @@ export async function saveWalletProfileDirectServer(input: {
   const rawCustomEmail =
     typeof input.profile.email === "string" ? input.profile.email.trim().slice(0, 200) : currentProfile.email || "";
   mergedProfile.email = rawCustomEmail.endsWith("@feitian.ledger") ? "" : rawCustomEmail;
+  if (!mergedProfile.licensePhoto && currentProfile.licensePhoto) {
+    mergedProfile.licensePhoto = currentProfile.licensePhoto;
+  }
+  if (!mergedProfile.nationalId && currentProfile.nationalId) {
+    mergedProfile.nationalId = currentProfile.nationalId;
+  }
 
   const nextWallet: CloudWallet & { restoreMark?: number } = {
     ...wallet,
@@ -194,6 +200,7 @@ export async function saveWalletProfileDirectServer(input: {
     ]);
   } else {
     await putUserWallet(resolvedKey, nextWallet);
+    await syncAccountProfileAcrossSubWallets(resolvedKey, mergedProfile).catch(() => undefined);
   }
 
   return {

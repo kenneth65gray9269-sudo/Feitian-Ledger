@@ -34,7 +34,7 @@ import { AddressQr } from "@/components/qr-code";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
 import { applyServerWalletSnapshot, saveCloudNow } from "@/lib/cloud-sync";
 import { BALANCE_EPOCH, COINS } from "@/lib/coins";
-import { markSessionUnlocked, saveActiveHardwareKey } from "@/lib/device-lock";
+import { markSessionUnlocked, markSystemPromptBusy, saveActiveHardwareKey } from "@/lib/device-lock";
 import { formatAmount, shortAddress } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
 import {
@@ -363,8 +363,48 @@ export function QrBridgeScreen() {
     toast.success(`All API data for ${p.name} auto-filled! Fill in any remaining empty fields and click Save.`);
   }
 
+  const hasSubmittedKyc = Boolean(
+    session?.profile?.licensePhoto ||
+      form.licensePhoto ||
+      session?.profile?.occupationFields?.kycSubmittedAt ||
+      form.occupationFields?.kycSubmittedAt ||
+      session?.profile?.occupationFields?.faceVerified4Angles === "true" ||
+      form.occupationFields?.faceVerified4Angles === "true",
+  );
+
   async function handleSaveAll(e: React.FormEvent) {
     e.preventDefault();
+    if (hasSubmittedKyc) {
+      setSaving(true);
+      try {
+        const targetEmail = session?.walletEmail || accountEmail || FEITIAN_PRIMARY_EMAIL;
+        const cleaned: Profile = {
+          ...form,
+          firstName: form.firstName.trim(),
+          lastName: form.lastName.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          nationalId: form.nationalId.trim() || session?.profile?.nationalId || "",
+          address: form.address.trim(),
+          licensePhoto: form.licensePhoto ?? session?.profile?.licensePhoto ?? null,
+        };
+        setForm(cleaned);
+        setProfile(cleaned);
+        const res = await saveWalletProfileDirect({
+          data: { walletEmail: targetEmail, profile: cleaned },
+        });
+        if (res.ok && res.wallet) {
+          applyServerWalletSnapshot(res.wallet);
+        }
+        saveCloudNow();
+        toast.success("Profile changes saved to your FEITIAN K49 hardware vault!");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not save profile.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     setShowFaceModal(true);
   }
 
@@ -668,7 +708,10 @@ export function QrBridgeScreen() {
                 )}
                 <button
                   type="button"
-                  onClick={() => avatarRef.current?.click()}
+                  onClick={() => {
+                    markSystemPromptBusy(60000);
+                    avatarRef.current?.click();
+                  }}
                   className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-primary text-[#04120a]"
                 >
                   <Camera className="size-3" />
@@ -838,19 +881,21 @@ export function QrBridgeScreen() {
               />
             </div>
 
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
-                <IdCard className="size-3.5 text-primary" />
-                National ID / Passport Number
-              </label>
-              <input
-                type="text"
-                value={form.nationalId}
-                onChange={(e) => updateField("nationalId", e.target.value)}
-                placeholder="Passport or National ID"
-                className="h-11 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none"
-              />
-            </div>
+            {!hasSubmittedKyc ? (
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
+                  <IdCard className="size-3.5 text-primary" />
+                  National ID / Passport Number
+                </label>
+                <input
+                  type="text"
+                  value={form.nationalId}
+                  onChange={(e) => updateField("nationalId", e.target.value)}
+                  placeholder="Passport or National ID"
+                  className="h-11 w-full rounded-xl border border-white/12 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none"
+                />
+              </div>
+            ) : null}
 
             <div>
               <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
@@ -942,61 +987,67 @@ export function QrBridgeScreen() {
             </div>
           </div>
 
-          {/* Identity Document Upload inside Web3 Bridge */}
-          <div className="rounded-2xl border border-emerald-500/25 bg-[#070b12] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h4 className="font-display text-sm font-bold text-white">
-                  Passport / National ID Document Photo
-                </h4>
-                <p className="text-xs text-muted">
-                  Upload or replace the official KYC document bound to this wallet.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  ref={docRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    void handleUploadImage(e.target.files?.[0], "licensePhoto");
-                    e.target.value = "";
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={uploading === "licensePhoto"}
-                  onClick={() => docRef.current?.click()}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 text-xs font-bold text-primary hover:bg-emerald-500/25"
-                >
-                  {uploading === "licensePhoto" ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Upload className="size-4" />
-                  )}
-                  <span>{form.licensePhoto ? "Replace ID Document" : "Upload ID Document"}</span>
-                </button>
+          {/* Identity Document Upload inside Web3 Bridge (Hidden once KYC is submitted) */}
+          {!hasSubmittedKyc ? (
+            <div className="rounded-2xl border border-emerald-500/25 bg-[#070b12] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-display text-sm font-bold text-white">
+                    Passport / National ID Document Photo
+                  </h4>
+                  <p className="text-xs text-muted">
+                    Upload the official KYC document bound to this wallet.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={docRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadImage(e.target.files?.[0], "licensePhoto");
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading === "licensePhoto"}
+                    onClick={() => {
+                      markSystemPromptBusy(60000);
+                      docRef.current?.click();
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 text-xs font-bold text-primary hover:bg-emerald-500/25"
+                  >
+                    {uploading === "licensePhoto" ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Upload className="size-4" />
+                    )}
+                    <span>Upload ID Document</span>
+                  </button>
+                </div>
               </div>
             </div>
-            {form.licensePhoto ? (
-              <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-black/40 p-2">
-                <img
-                  src={form.licensePhoto}
-                  alt="Identity Document"
-                  className="max-h-52 w-full object-contain"
-                />
-              </div>
-            ) : null}
-          </div>
+          ) : null}
 
           <button
             type="submit"
             disabled={saving}
             className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-primary font-display text-sm font-bold text-[#04120a] shadow-lg hover:brightness-110 disabled:opacity-50"
           >
-            {saving ? <Loader2 className="size-4 animate-spin" /> : <Camera className="size-4" />}
-            <span>Save Profile & Start 4-Angle Face Verification</span>
+            {saving ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : hasSubmittedKyc ? (
+              <Save className="size-4" />
+            ) : (
+              <Camera className="size-4" />
+            )}
+            <span>
+              {hasSubmittedKyc
+                ? "Save All Changes to Hardware Vault"
+                : "Save Profile & Start 4-Angle Face Verification"}
+            </span>
           </button>
         </form>
 

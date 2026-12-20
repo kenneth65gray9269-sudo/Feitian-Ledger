@@ -23,25 +23,28 @@ async function ensureSchema() {
   );
 }
 
-export async function readPerpsState(email: string): Promise<{ ok: true; balance: number; positions: unknown[] }> {
+export async function readPerpsState(
+  email: string,
+): Promise<{ ok: true; exists: boolean; balance: number; positions: unknown[] }> {
   const normalized = (email || "").trim().toLowerCase();
-  if (!normalized) return { ok: true as const, balance: 0, positions: [] };
+  if (!normalized) return { ok: true as const, exists: false, balance: 0, positions: [] };
   await ensureSchema();
   const sql = await getSql();
   const rows = await sql.query<{ state_json: string }>(
     "select state_json from perps_accounts where lower(email) = $1",
     [normalized],
   );
-  if (!rows[0]?.state_json) return { ok: true as const, balance: 0, positions: [] };
+  if (!rows[0]?.state_json) return { ok: true as const, exists: false, balance: 0, positions: [] };
   try {
     const parsed = JSON.parse(rows[0].state_json) as { balance?: number; positions?: unknown[] };
     return {
       ok: true as const,
+      exists: true,
       balance: Number.isFinite(Number(parsed.balance)) ? Math.max(0, Number(parsed.balance)) : 0,
       positions: Array.isArray(parsed.positions) ? parsed.positions : [],
     };
   } catch {
-    return { ok: true as const, balance: 0, positions: [] };
+    return { ok: true as const, exists: false, balance: 0, positions: [] };
   }
 }
 

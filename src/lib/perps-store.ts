@@ -108,7 +108,7 @@ export const usePerps = create<PerpsState>()(
             .then((res) => {
               if (!res.ok) return;
               const srvPositions = (res.positions ?? []) as PerpPosition[];
-              if (res.balance > 0 || srvPositions.length > 0) {
+              if (res.exists || res.balance > 0 || srvPositions.length > 0) {
                 set((s) => {
                   if (s.ownerEmail !== normalized) return s;
                   const nextAccounts = {

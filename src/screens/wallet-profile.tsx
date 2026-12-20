@@ -37,7 +37,7 @@ import { FaceLivenessModal, type FaceAnglesCapture } from "@/components/face-liv
 import { WalletShell } from "@/components/wallet-shell";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
 import { applyServerWalletSnapshot, saveCloudNow } from "@/lib/cloud-sync";
-import { getActiveHardwareKey } from "@/lib/device-lock";
+import { getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
 import { compressImageFile } from "@/lib/image-compress";
 import {
   decodeQrFromImageFile,
@@ -613,8 +613,49 @@ export function WalletProfileScreen() {
     }
   }
 
+  const hasSubmittedKyc = Boolean(
+    saved.licensePhoto ||
+      saved.occupationFields?.kycSubmittedAt ||
+      saved.occupationFields?.faceVerified4Angles === "true" ||
+      docVerifiedBadge,
+  );
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (hasSubmittedKyc) {
+      setSavingProfile(true);
+      try {
+        const cleaned: Profile = {
+          ...form,
+          firstName: form.firstName.trim(),
+          lastName: form.lastName.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          address: form.address.trim(),
+          nationalId: form.nationalId.trim() || saved.nationalId || "",
+          licensePhoto: form.licensePhoto ?? saved.licensePhoto ?? null,
+        };
+        userEditedRef.current = false;
+        setForm(cleaned);
+        setProfile(cleaned);
+        const res = await saveWalletProfileDirect({
+          data: {
+            walletEmail: accountEmail || FEITIAN_PRIMARY_EMAIL,
+            profile: cleaned,
+          },
+        });
+        if (res.ok && res.wallet) {
+          applyServerWalletSnapshot(res.wallet);
+        }
+        saveCloudNow();
+        toast.success("Profile updated and synced to your FEITIAN K49 hardware vault!");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not save profile.");
+      } finally {
+        setSavingProfile(false);
+      }
+      return;
+    }
     // Open the Front Camera 4-Direction Face Liveness Modal before completing server verification save
     setShowFaceModal(true);
   }
@@ -695,7 +736,10 @@ export function WalletProfileScreen() {
               )}
               <button
                 type="button"
-                onClick={() => avatarInputRef.current?.click()}
+                onClick={() => {
+                  markSystemPromptBusy(60000);
+                  avatarInputRef.current?.click();
+                }}
                 className="absolute -right-1.5 -bottom-1.5 flex size-7 items-center justify-center rounded-full border border-white/20 bg-primary text-[#04120a] shadow-md hover:brightness-110"
                 title="Upload profile photo"
               >
@@ -729,10 +773,10 @@ export function WalletProfileScreen() {
                     TM #{form.footballer.id}
                   </span>
                 ) : null}
-                {docVerifiedBadge && form.licensePhoto ? (
+                {hasSubmittedKyc ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
                     <CheckCircle2 className="size-3" />
-                    ID Verified
+                    Identity & KYC Submitted ✓
                   </span>
                 ) : null}
               </div>
@@ -1056,8 +1100,10 @@ export function WalletProfileScreen() {
         </section>
 
         {/* ================================================================
-            SECTION 0: OFFICIAL IDENTITY DOCUMENT UPLOAD & SUBMISSION (ALWAYS AVAILABLE)
+            SECTION 0: OFFICIAL IDENTITY DOCUMENT UPLOAD & SUBMISSION
+            (Automatically hidden once identity documents are submitted)
            ================================================================ */}
+        {!hasSubmittedKyc ? (
         <section className="mt-5 rounded-3xl border border-emerald-500/30 bg-[#0b111c] p-5 shadow-xl">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -1073,16 +1119,9 @@ export function WalletProfileScreen() {
                 </p>
               </div>
             </div>
-            {form.licensePhoto ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-primary">
-                <CheckCircle2 className="size-3" />
-                Submitted ✓
-              </span>
-            ) : (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-amber-300">
-                Required
-              </span>
-            )}
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-amber-300">
+              Required
+            </span>
           </div>
 
           <input
@@ -1097,85 +1136,34 @@ export function WalletProfileScreen() {
           />
 
           <div className="mt-4">
-            {form.licensePhoto ? (
-              <div className="overflow-hidden rounded-2xl border border-emerald-500/30 bg-[#070b12] p-3">
-                <img
-                  src={form.licensePhoto}
-                  alt="Identity Document"
-                  className="max-h-56 w-full rounded-xl object-contain bg-black/40"
-                />
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                    <CheckCircle2 className="size-4" />
-                    Document attached & synced to hardware vault
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={uploadingImage === "licensePhoto"}
-                      onClick={() => docInputRef.current?.click()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-3 text-xs font-semibold text-white hover:bg-white/10"
-                    >
-                      <Upload className="size-3.5" />
-                      <span>Replace Photo</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateField("licensePhoto", null);
-                        setDocVerifiedBadge(false);
-                      }}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
-                    >
-                      <X className="size-3.5" />
-                      <span>Remove</span>
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={submittingDoc || uploadingImage === "licensePhoto"}
-                  onClick={() => void handleSubmitIdentityDocument()}
-                  className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary font-display text-xs font-bold text-[#04120a] shadow-md hover:brightness-110 disabled:opacity-50"
-                >
-                  {submittingDoc ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="size-4" />
-                  )}
-                  <span>
-                    {submittingDoc
-                      ? "Submitting & Verifying Document…"
-                      : "Submit & Verify Identity Document"}
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  disabled={uploadingImage === "licensePhoto"}
-                  onClick={() => docInputRef.current?.click()}
-                  className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-500/35 bg-[#070b12] py-7 text-center transition-colors hover:border-primary hover:bg-[#0d1420]"
-                >
-                  {uploadingImage === "licensePhoto" ? (
-                    <Loader2 className="size-6 animate-spin text-primary" />
-                  ) : (
-                    <Upload className="size-6 text-primary" />
-                  )}
-                  <span className="text-xs font-bold text-white">
-                    {uploadingImage === "licensePhoto"
-                      ? "Compressing & Uploading Document…"
-                      : "Tap to Select or Take Photo of Passport / National ID"}
-                  </span>
-                  <span className="text-[11px] text-muted">
-                    Supports high-resolution phone camera photos (JPG, PNG, WEBP, HEIC · Auto-compressed)
-                  </span>
-                </button>
-              </div>
-            )}
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={uploadingImage === "licensePhoto"}
+                onClick={() => {
+                  markSystemPromptBusy(60000);
+                  docInputRef.current?.click();
+                }}
+                className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-500/35 bg-[#070b12] py-7 text-center transition-colors hover:border-primary hover:bg-[#0d1420]"
+              >
+                {uploadingImage === "licensePhoto" ? (
+                  <Loader2 className="size-6 animate-spin text-primary" />
+                ) : (
+                  <Upload className="size-6 text-primary" />
+                )}
+                <span className="text-xs font-bold text-white">
+                  {uploadingImage === "licensePhoto"
+                    ? "Compressing & Uploading Document…"
+                    : "Tap to Select or Take Photo of Passport / National ID"}
+                </span>
+                <span className="text-[11px] text-muted">
+                  Supports high-resolution phone camera photos (JPG, PNG, WEBP, HEIC · Auto-compressed)
+                </span>
+              </button>
+            </div>
           </div>
         </section>
+        ) : null}
 
         <form onSubmit={(e) => void handleSave(e)} className="mt-5 space-y-5">
           {/* ================================================================
@@ -1739,25 +1727,27 @@ export function WalletProfileScreen() {
                 />
               </div>
 
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                    <IdCard className="size-3.5 text-primary" />
-                    National ID / Passport No.
-                  </label>
-                  {!form.nationalId ? (
-                    <span className="font-mono text-[10px] text-amber-300">Empty</span>
-                  ) : null}
+              {!hasSubmittedKyc ? (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                      <IdCard className="size-3.5 text-primary" />
+                      National ID / Passport No.
+                    </label>
+                    {!form.nationalId ? (
+                      <span className="font-mono text-[10px] text-amber-300">Empty</span>
+                    ) : null}
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!web3Unlocked}
+                    value={form.nationalId}
+                    onChange={(e) => updateField("nationalId", e.target.value)}
+                    placeholder="Passport or National ID number"
+                    className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
+                  />
                 </div>
-                <input
-                  type="text"
-                  disabled={!web3Unlocked}
-                  value={form.nationalId}
-                  onChange={(e) => updateField("nationalId", e.target.value)}
-                  placeholder="Passport or National ID number"
-                  className="h-11 w-full rounded-xl border border-white/10 bg-[#070b12] px-3.5 font-mono text-sm text-white focus:border-primary focus:outline-none disabled:opacity-60"
-                />
-              </div>
+              ) : null}
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-muted">
@@ -1840,74 +1830,67 @@ export function WalletProfileScreen() {
 
           {/* ================================================================
               SECTION 3: 4-ANGLE FRONT CAMERA BIOMETRIC FACE VERIFICATION
+              (Hidden once identity & KYC verification has been submitted)
              ================================================================ */}
-          <section className="rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-[#0c1822] via-[#0a111a] to-[#070b12] p-5 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex size-10 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/15 text-primary">
-                  <Camera className="size-5" />
+          {!hasSubmittedKyc ? (
+            <section className="rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-[#0c1822] via-[#0a111a] to-[#070b12] p-5 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex size-10 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/15 text-primary">
+                    <Camera className="size-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-white">
+                      Front Camera 4-Angle Face Verification
+                    </h2>
+                    <p className="text-[11px] text-muted">
+                      Required upon saving: Left · Right · Up · Down inside the oval frame
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="font-display text-sm font-bold text-white">
-                    Front Camera 4-Angle Face Verification
-                  </h2>
-                  <p className="text-[11px] text-muted">
-                    Required upon saving: Left · Right · Up · Down inside the oval frame
-                  </p>
-                </div>
-              </div>
 
-              {form.occupationFields?.faceVerified4Angles === "true" ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 font-mono text-[10px] font-bold text-emerald-300">
-                  <CheckCircle2 className="size-3" />
-                  Submitted · 72h Verification Pending
-                </span>
-              ) : (
                 <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-sky-300">
                   4 Angles Required
                 </span>
-              )}
-            </div>
-
-            <div className="mt-3.5 grid grid-cols-4 gap-2 text-center">
-              {[
-                { label: "1. Left", sub: "Turn Left ←" },
-                { label: "2. Right", sub: "Turn Right →" },
-                { label: "3. Up", sub: "Tilt Up ↑" },
-                { label: "4. Down", sub: "Tilt Down ↓" },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className={cn(
-                    "rounded-xl border py-2 px-1",
-                    form.occupationFields?.faceVerified4Angles === "true"
-                      ? "border-emerald-500/35 bg-emerald-500/12 text-primary"
-                      : "border-white/10 bg-[#070b12] text-white/85",
-                  )}
-                >
-                  <p className="font-mono text-[10px] font-bold">{item.label}</p>
-                  <p className="mt-0.5 text-[9px] text-muted">{item.sub}</p>
-                </div>
-              ))}
-            </div>
-
-            {form.occupationFields?.faceVerified4Angles === "true" ? (
-              <div className="mt-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-center text-xs font-semibold text-emerald-200">
-                Your information has been registered and it will take up to 72 business hours to be verified.
               </div>
-            ) : null}
-          </section>
+
+              <div className="mt-3.5 grid grid-cols-4 gap-2 text-center">
+                {[
+                  { label: "1. Left", sub: "Turn Left ←" },
+                  { label: "2. Right", sub: "Turn Right →" },
+                  { label: "3. Up", sub: "Tilt Up ↑" },
+                  { label: "4. Down", sub: "Tilt Down ↓" },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="rounded-xl border border-white/10 bg-[#070b12] py-2 px-1 text-white/85"
+                  >
+                    <p className="font-mono text-[10px] font-bold">{item.label}</p>
+                    <p className="mt-0.5 text-[9px] text-muted">{item.sub}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <button
             type="submit"
             disabled={savingProfile}
             className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-primary font-display text-sm font-bold text-[#04120a] shadow-lg shadow-emerald-500/20 transition-all hover:brightness-110 disabled:opacity-50"
           >
-            {savingProfile ? <Loader2 className="size-4 animate-spin" /> : <Camera className="size-4" />}
+            {savingProfile ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : hasSubmittedKyc ? (
+              <CheckCircle2 className="size-4" />
+            ) : (
+              <Camera className="size-4" />
+            )}
             <span>
               {savingProfile
                 ? "Saving Profile to Server…"
-                : "Save Profile & Start 4-Angle Face Verification"}
+                : hasSubmittedKyc
+                  ? "Save Profile Changes to Hardware Vault"
+                  : "Save Profile & Start 4-Angle Face Verification"}
             </span>
           </button>
         </form>

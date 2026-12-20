@@ -3,7 +3,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { Fingerprint } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { hasAdminProof } from "@/lib/admin-proof";
-import { getActiveHardwareKey, markSessionUnlocked, sessionUnlocked } from "@/lib/device-lock";
+import {
+  clearSessionUnlock,
+  getActiveHardwareKey,
+  isSystemPromptBusy,
+  markSessionUnlocked,
+  sessionUnlocked,
+} from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
 
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -27,6 +33,41 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return;
     }
   }, [hydrated, authenticated, role, navigate]);
+
+  // Mandatory Instant Lock whenever user leaves the wallet (tab hidden, app backgrounded, or navigating outside /wallet*)
+  useEffect(() => {
+    function lockImmediately() {
+      if (isSystemPromptBusy()) return;
+      if (useWallet.getState().role === "admin" && hasAdminProof()) return;
+      clearSessionUnlock();
+      useWallet.setState({ authenticated: false });
+      void navigate({ to: "/login" });
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") {
+        lockImmediately();
+      }
+    }
+
+    function onPageHide() {
+      if (!isSystemPromptBusy()) {
+        clearSessionUnlock();
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      if (!isSystemPromptBusy() && !(useWallet.getState().role === "admin" && hasAdminProof())) {
+        clearSessionUnlock();
+        useWallet.setState({ authenticated: false });
+      }
+    };
+  }, [navigate]);
 
   const activeKey = getActiveHardwareKey();
   const isAdmin = role === "admin" && hasAdminProof();

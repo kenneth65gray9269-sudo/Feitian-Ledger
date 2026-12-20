@@ -305,14 +305,18 @@ export function readProfile(raw: unknown, prev: Profile): Profile {
         : cleanFootballer(src.footballer) ?? prev.footballer ?? null
       : prev.footballer ?? null;
 
+  const rawNatId = text("nationalId", 40);
   return {
     firstName: text("firstName", 120),
     lastName: text("lastName", 120),
     email: text("email", 200),
     address: text("address", 400),
     phone: text("phone", 40),
-    nationalId: text("nationalId", 40),
-    licensePhoto: typeof photo === "string" ? photo.slice(0, 8_000_000) : photo === null ? null : prev.licensePhoto,
+    nationalId: rawNatId && rawNatId.trim() ? rawNatId : (prev.nationalId || ""),
+    licensePhoto:
+      typeof photo === "string" && photo.trim().length > 0
+        ? photo.slice(0, 8_000_000)
+        : (prev.licensePhoto ?? null),
     dateOfBirth: text("dateOfBirth", 40),
     nationality: text("nationality", 80),
     country: text("country", 80),
@@ -415,7 +419,15 @@ function applyClientTx(holdings: Holding[], tx: Transaction): Holding[] {
     return tx.fee > 0 ? addHolding(afterPrincipal, feeCoin.id, -tx.fee) : afterPrincipal;
   }
   if (tx.type === "swap") {
-    const debited = addHolding(holdings, tx.coinId, -tx.amount);
+    let debited = addHolding(holdings, tx.coinId, -tx.amount);
+    const fromCoin = COIN_BY_ID[tx.coinId];
+    if (fromCoin && fromCoin.feeCoinId !== fromCoin.id && fromCoin.id !== "tether") {
+      const feeCoin = getFeeCoin(fromCoin);
+      const availGas = debited.find((h) => h.id === feeCoin.id)?.amount ?? 0;
+      if (availGas >= fromCoin.fee) {
+        debited = addHolding(debited, feeCoin.id, -fromCoin.fee);
+      }
+    }
     if (tx.status === "pending") return debited;
     return tx.toCoinId && tx.toAmount ? addHolding(debited, tx.toCoinId, tx.toAmount) : debited;
   }
