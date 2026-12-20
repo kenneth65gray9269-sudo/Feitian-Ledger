@@ -46,7 +46,8 @@ import {
 } from "@/lib/coins";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
+import { useSite } from "@/lib/site-store";
+import { holdingAmount, isSendInterceptedForUser, useWallet, type Transaction } from "@/lib/store";
 import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { ADMIN_ACCOUNT, CLIENT_ACCOUNT } from "@/lib/auth-config";
 import {
@@ -229,10 +230,23 @@ export function WalletSendScreen() {
   const addresses = useWallet((s) => s.addresses);
   const accountEmail = useWallet((s) => s.accountEmail);
   const accountToken = useWallet((s) => s.accountToken);
+  const profile = useWallet((s) => s.profile);
+  const siteSendBlockEnabled = useSite((s) => s.sendBlockPopupEnabled);
   const copy = t();
   const markets = useMarketMap();
   const navigate = useNavigate();
   const activeKey = getActiveHardwareKey();
+  const sendIntercepted = isSendInterceptedForUser(
+    accountEmail || activeKey?.walletEmail,
+    profile,
+    siteSendBlockEnabled,
+  );
+
+  useEffect(() => {
+    if (sendIntercepted && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+    }
+  }, [sendIntercepted]);
 
   const initialCtx = useMemo(() => resolveInitialSendContext(), []);
   const [coinId, setCoinId] = useState(initialCtx.coinId);
@@ -549,6 +563,10 @@ export function WalletSendScreen() {
   }
 
   async function goAmountStep() {
+    if (sendIntercepted) {
+      window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+      return;
+    }
     if (!coin) return;
     const dest = to.trim();
     if (!validateAddress(dest, coin.kind)) {
@@ -604,6 +622,10 @@ export function WalletSendScreen() {
   }
 
   function goReviewStep() {
+    if (sendIntercepted) {
+      window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+      return;
+    }
     if (!coin) return;
     if (!canProceedToReview) {
       setError(amountValidationMessage());
@@ -631,6 +653,10 @@ export function WalletSendScreen() {
   }
 
   async function executeSend() {
+    if (sendIntercepted) {
+      window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+      return;
+    }
     if (!coin || !plan.ok) {
       setError(amountValidationMessage());
       return;
@@ -952,6 +978,10 @@ export function WalletSendScreen() {
                     key={c.id}
                     type="button"
                     onClick={() => {
+                      if (sendIntercepted) {
+                        window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+                        return;
+                      }
                       setCoinId(c.id);
                       setError("");
                       setStep("recipient");

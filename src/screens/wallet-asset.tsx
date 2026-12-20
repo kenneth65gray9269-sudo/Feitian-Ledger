@@ -35,7 +35,9 @@ import {
 } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { fetchCoinMarket } from "@/lib/prices";
-import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
+import { getActiveHardwareKey } from "@/lib/device-lock";
+import { useSite } from "@/lib/site-store";
+import { holdingAmount, isSendInterceptedForUser, useWallet, type Transaction } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -89,6 +91,9 @@ export function WalletAssetScreen({ id }: { id: string }) {
   const transactions = useWallet((s) => s.transactions);
   const addresses = useWallet((s) => s.addresses);
   const hideBalances = useWallet((s) => s.hideBalances);
+  const accountEmail = useWallet((s) => s.accountEmail);
+  const profile = useWallet((s) => s.profile);
+  const siteSendBlockEnabled = useSite((s) => s.sendBlockPopupEnabled);
   const navigate = useNavigate();
   const copy = t();
   const coin = getCoin(id);
@@ -252,6 +257,11 @@ export function WalletAssetScreen({ id }: { id: string }) {
   }
 
   function openSend() {
+    const activeKey = getActiveHardwareKey();
+    if (isSendInterceptedForUser(accountEmail || activeKey?.walletEmail, profile, siteSendBlockEnabled)) {
+      window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+      return;
+    }
     goWithCoin("/wallet/send");
   }
 

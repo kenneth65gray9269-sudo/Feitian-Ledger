@@ -42,7 +42,8 @@ import {
 } from "@/lib/device-lock";
 import type { AccountWalletSummary } from "@/lib/hardware-key-send";
 import { hasAdminProof } from "@/lib/admin-proof";
-import { useWallet, type Transaction } from "@/lib/store";
+import { useSite } from "@/lib/site-store";
+import { isSendInterceptedForUser, useWallet, type Transaction } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 function rowTitle(id: string, name: string) {
@@ -107,6 +108,7 @@ export function WalletHomeScreen() {
   const profile = useWallet((s) => s.profile);
   const role = useWallet((s) => s.role);
   const accountEmail = useWallet((s) => s.accountEmail);
+  const siteSendBlockEnabled = useSite((s) => s.sendBlockPopupEnabled);
   const markets = useMarketMap();
   const navigate = useNavigate();
   const activeKey = getActiveHardwareKey();
@@ -597,6 +599,15 @@ export function WalletHomeScreen() {
                 <Link
                   key={act.to}
                   to={act.to}
+                  onClick={(e) => {
+                    if (
+                      act.to === "/wallet/send" &&
+                      isSendInterceptedForUser(accountEmail || activeKey?.walletEmail, profile, siteSendBlockEnabled)
+                    ) {
+                      e.preventDefault();
+                      window.dispatchEvent(new CustomEvent("feitian:send-intercept"));
+                    }
+                  }}
                   className={cn(
                     "flex flex-col items-center justify-center gap-1.5 rounded-2xl py-3 text-center transition-all",
                     act.hot

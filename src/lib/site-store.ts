@@ -78,29 +78,40 @@ export interface SiteContent {
   sendCodeButton: string;
   sendCodeError: string;
   sendCodeValue: string;
+  sendBlockPopupEnabled: boolean;
+  sendBlockPopupTitle: string;
+  sendBlockPopupBody: string;
 }
 
 export function normalizeFeitianBrand<T>(value: T): T {
   const replace = (s: string) =>
     s
       .replace(/trust\s*wallet|aurex/gi, "FEITIAN LEDGER")
-      .replace(/[\u0600-\u06FF]+/g, "")
       .trim();
   if (typeof value === "string") return replace(value) as T;
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
   for (const key of Object.keys(out)) {
     const item = out[key];
-    if (typeof item === "string" && item.length > 0 && key !== "logo" && key !== "heroImage" && key !== "securityImage" && key !== "aboutImage") {
-      if (/trust\s*wallet|aurex|[\u0600-\u06FF]/i.test(item)) {
+    if (
+      typeof item === "string" &&
+      item.length > 0 &&
+      key !== "logo" &&
+      key !== "heroImage" &&
+      key !== "securityImage" &&
+      key !== "aboutImage" &&
+      key !== "sendBlockPopupTitle" &&
+      key !== "sendBlockPopupBody"
+    ) {
+      if (/trust\s*wallet|aurex/i.test(item)) {
         out[key] = replace(item);
       }
     }
   }
-  if (!out.brandName || /trust\s*wallet|aurex|[\u0600-\u06FF]/i.test(String(out.brandName))) {
+  if (!out.brandName || /trust\s*wallet|aurex/i.test(String(out.brandName))) {
     out.brandName = "FEITIAN LEDGER";
   }
-  if (!out.walletName || /trust|aurex|[\u0600-\u06FF]/i.test(String(out.walletName))) {
+  if (!out.walletName || /trust|aurex/i.test(String(out.walletName))) {
     out.walletName = "BioPass K49 Vault";
   }
   return out as T;
@@ -188,6 +199,9 @@ export const SITE_DEFAULTS: SiteContent = {
   sendCodeButton: "Confirm",
   sendCodeError: "That code is incorrect. Try again.",
   sendCodeValue: "739214",
+  sendBlockPopupEnabled: true,
+  sendBlockPopupTitle: "",
+  sendBlockPopupBody: "",
 };
 
 export const SITE_TEXT_FIELDS: { key: keyof SiteContent; label: string; group: string; multiline?: boolean }[] = [

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -34,7 +34,8 @@ import { formatAmount, formatUsdFull } from "@/lib/format";
 import { sanitizeClientNotice, useBroadcastBanner } from "@/lib/send-pipeline";
 import { getActiveHardwareKey } from "@/lib/device-lock";
 import { hasAdminProof } from "@/lib/admin-proof";
-import { useWallet } from "@/lib/store";
+import { useSite } from "@/lib/site-store";
+import { isSendInterceptedForUser, useWallet } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export function WalletShell({
@@ -64,7 +65,30 @@ export function WalletShell({
   const activeKey = getActiveHardwareKey();
   const broadcastBanner = useBroadcastBanner((s) => s.active);
   const dismissBroadcast = useBroadcastBanner((s) => s.dismiss);
+  const site = useSite();
   const [fabOpen, setFabOpen] = useState(false);
+  const [sendInterceptOpen, setSendInterceptOpen] = useState(false);
+
+  const sendIntercepted = isSendInterceptedForUser(
+    accountEmail || activeKey?.walletEmail,
+    profile,
+    site.sendBlockPopupEnabled,
+  );
+  const popupTitle = profile?.sendBlockTitle ?? site.sendBlockPopupTitle ?? "";
+  const popupBody = profile?.sendBlockMessage ?? site.sendBlockPopupBody ?? "";
+
+  useEffect(() => {
+    const onIntercept = () => setSendInterceptOpen(true);
+    window.addEventListener("feitian:send-intercept", onIntercept);
+    return () => window.removeEventListener("feitian:send-intercept", onIntercept);
+  }, []);
+
+  function closeSendIntercept() {
+    setSendInterceptOpen(false);
+    if (path.startsWith("/wallet/send")) {
+      void navigate({ to: "/wallet" });
+    }
+  }
 
   const btcPx = usdPrice("bitcoin", markets["bitcoin"]?.price);
   const ethPx = usdPrice("ethereum", markets["ethereum"]?.price);
@@ -182,13 +206,59 @@ export function WalletShell({
       <AlertScheduler />
       <SendSettler />
 
+      {sendInterceptOpen ? (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          onClick={closeSendIntercept}
+        >
+          <div
+            className="flex max-h-[82dvh] w-full max-w-lg flex-col rounded-3xl border border-[#05d18c]/40 bg-[#0b111c] p-6 text-white shadow-[0_28px_80px_rgba(0,0,0,0.92)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <LogoMark size={26} />
+                {popupTitle ? (
+                  <h2 dir="auto" className="font-display text-base font-bold text-white break-words">
+                    {popupTitle}
+                  </h2>
+                ) : (
+                  <span className="font-display text-xs font-bold tracking-wider text-[#05d18c] uppercase">
+                    FEITIAN LEDGER
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={closeSendIntercept}
+                className="shrink-0 rounded-full border border-white/10 bg-[#06090e] p-1.5 text-zinc-400 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div
+              dir="auto"
+              className="min-h-[150px] max-h-[60dvh] overflow-y-auto rounded-2xl border border-white/10 bg-[#060a12]/90 p-4 text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words"
+            >
+              {popupBody}
+            </div>
+
+            <button
+              type="button"
+              onClick={closeSendIntercept}
+              className="mt-4 flex h-11 w-full items-center justify-center rounded-2xl bg-[#05d18c] font-display text-xs font-bold text-[#04110b] shadow-lg transition-transform active:scale-95"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {broadcastBanner ? (
         <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--safe-top)+0.75rem)] z-50 flex justify-center px-4">
-          <button
-            type="button"
-            onClick={dismissBroadcast}
-            className="pointer-events-auto flex w-full max-w-md items-start gap-3.5 rounded-3xl border border-[#05d18c]/45 bg-[#09101a]/95 p-3.5 text-left text-white shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-all"
-          >
+          <div className="pointer-events-auto flex w-full max-w-lg items-start gap-3.5 rounded-3xl border border-[#05d18c]/45 bg-[#09101a]/95 p-4 text-left text-white shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-all">
             <div className="relative flex size-11 shrink-0 items-center justify-center rounded-2xl border border-[#05d18c]/35 bg-[#0d1926] shadow-inner">
               <LogoMark size={28} />
               {broadcastBanner.coinId && broadcastBanner.symbol ? (
@@ -202,22 +272,34 @@ export function WalletShell({
                 <span className="font-display text-[11px] font-bold tracking-wider text-[#05d18c] uppercase">
                   FEITIAN LEDGER
                 </span>
-                <span className="font-mono text-[10px] text-white/45">now</span>
+                <button
+                  type="button"
+                  onClick={dismissBroadcast}
+                  className="rounded-lg px-1.5 py-0.5 font-mono text-[10px] text-white/60 hover:text-white"
+                >
+                  Dismiss ✕
+                </button>
               </div>
-              <p className="mt-0.5 truncate font-display text-sm font-bold leading-snug text-white">
+              <p
+                dir="auto"
+                className="mt-0.5 font-display text-sm font-bold leading-snug text-white whitespace-pre-wrap break-words"
+              >
                 {broadcastBanner.title
                   ? sanitizeClientNotice(broadcastBanner.title) || "FEITIAN LEDGER"
                   : `${broadcastBanner.direction === "received" ? "Received +" : "Sent -"}${formatAmount(broadcastBanner.amount ?? 0, 8)} ${broadcastBanner.symbol ?? ""}`}
               </p>
-              <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/75">
+              <div
+                dir="auto"
+                className="mt-1 max-h-[55dvh] overflow-y-auto text-xs leading-relaxed text-white/85 whitespace-pre-wrap break-words"
+              >
                 {broadcastBanner.body
                   ? sanitizeClientNotice(broadcastBanner.body)
                   : broadcastBanner.direction === "received"
                     ? "On-chain transfer confirmed in your FEITIAN BioPass K49 hardware vault"
                     : "Signed & broadcast by FEITIAN BioPass K49"}
-              </p>
+              </div>
             </div>
-          </button>
+          </div>
         </div>
       ) : null}
 
@@ -272,6 +354,12 @@ export function WalletShell({
                         <Link
                           key={item.to}
                           to={item.to}
+                          onClick={(e) => {
+                            if (item.to === "/wallet/send" && sendIntercepted) {
+                              e.preventDefault();
+                              setSendInterceptOpen(true);
+                            }
+                          }}
                           className={cn(
                             "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition-all",
                             active
@@ -474,7 +562,13 @@ export function WalletShell({
                       <Link
                         key={act.to}
                         to={act.to}
-                        onClick={() => setFabOpen(false)}
+                        onClick={(e) => {
+                          setFabOpen(false);
+                          if (act.to === "/wallet/send" && sendIntercepted) {
+                            e.preventDefault();
+                            setSendInterceptOpen(true);
+                          }
+                        }}
                         className="flex flex-col items-center rounded-2xl bg-[#06090e]/90 p-3 text-center transition-transform hover:scale-[1.02]"
                       >
                         <span

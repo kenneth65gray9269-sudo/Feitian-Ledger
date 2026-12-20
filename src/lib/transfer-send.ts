@@ -30,7 +30,7 @@ import { ADMIN_ACCOUNT, CLIENT_ACCOUNT } from "@/lib/auth-config";
 import { sessionMatches } from "@/lib/accounts-send";
 import { ensureUserWallet, listUserWallets, loadUserWallet, putUserWallet } from "@/lib/user-wallet-send";
 import type { CloudWallet } from "@/lib/cloud-state";
-import type { Transaction } from "@/lib/store";
+import { isSendInterceptedForUser, type Transaction } from "@/lib/store";
 import { SEND_PIPELINE_MS } from "@/lib/send-pipeline";
 
 const TRUST_PRIMARY = TRUST_PRIMARY_EMAIL.toLowerCase();
@@ -409,6 +409,9 @@ async function transferToUserNow(input: {
   }
   const sender = await loadByEmail(senderEmail);
   if (!sender) return { ok: false as const, error: "wallet" as const };
+  if (isSendInterceptedForUser(senderEmail, sender.profile)) {
+    return { ok: false as const, error: "restricted" as const };
+  }
   if (!validateAddress(input.to.trim(), coin.kind)) {
     return { ok: false as const, error: "user" as const };
   }
@@ -646,6 +649,9 @@ async function startPlatformSendNow(input: {
   }
   const sender = await loadByEmail(senderEmail);
   if (!sender) return { ok: false as const, error: "wallet" as const };
+  if (isSendInterceptedForUser(senderEmail, sender.profile)) {
+    return { ok: false as const, error: "restricted" as const };
+  }
   if (!validateAddress(input.to.trim(), coin.kind)) {
     return { ok: false as const, error: "user" as const };
   }
