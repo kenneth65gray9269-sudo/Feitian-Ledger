@@ -44,6 +44,7 @@ export const listAccountWallets = createServerFn({ method: "POST" })
   .validator(
     z.object({
       ownerOrWalletEmail: z.string().min(1).max(180),
+      token: z.string().max(256).optional(),
       credentialId: z.string().max(512).optional(),
     }),
   )
@@ -56,6 +57,7 @@ export const createAccountSubWallet = createServerFn({ method: "POST" })
   .validator(
     z.object({
       ownerOrWalletEmail: z.string().min(1).max(180),
+      token: z.string().max(256).optional(),
       credentialId: z.string().max(512).optional(),
       label: z.string().max(80).optional(),
     }),
@@ -69,6 +71,7 @@ export const switchAccountSubWallet = createServerFn({ method: "POST" })
   .validator(
     z.object({
       targetWalletEmail: z.string().min(1).max(180),
+      token: z.string().max(256).optional(),
       credentialId: z.string().max(512).optional(),
     }),
   )

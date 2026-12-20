@@ -145,8 +145,8 @@ export function deriveTxChainMeta(hash: string, timestamp: number, chain = "eth"
     ltc: 2_861_400,
     doge: 5_612_800,
     eth: 21_890_400,
-    trc20: 69_420_100,
-    trx: 69_420_100,
+    trc20: 88_790_000,
+    trx: 88_790_000,
     bnb: 46_810_200,
     sol: 318_500_900,
     xrp: 94_310_500,
@@ -160,19 +160,57 @@ export function deriveTxChainMeta(hash: string, timestamp: number, chain = "eth"
     avax: 57_400_100,
   };
   const base = baseBlocks[chain] ?? 19_500_000;
-  const tronBase = chain === "trc20" || chain === "trx" ? 88_790_000 : base;
-  const blockNumber = status === "pending" ? null : tronBase + (seed % 45_000);
+  const blockNumber = status === "pending" ? null : base + (seed % 45_000);
   const elapsedSec = Math.max(1, Math.floor((Date.now() - timestamp) / 1000));
   const blockTimeSec = chain === "btc" ? 600 : chain === "eth" ? 12 : 3;
   const confirmations =
     status === "pending"
       ? Math.min(2, Math.floor(elapsedSec / 8))
-      : Math.max(19, Math.min(4_800, Math.floor(elapsedSec / blockTimeSec) + 19 + (seed % 24)));
+      : status === "failed"
+        ? 0
+        : Math.max(19, Math.min(4_800, Math.floor(elapsedSec / blockTimeSec) + 19 + (seed % 24)));
   const nonce = (seed % 140) + 1;
   const confirmedSRs = 19 + (seed % 8);
   const bandwidth = 310 + (seed % 90);
   const energy = 64_100 + (seed % 1_900);
-  return { blockNumber, confirmations, nonce, confirmedSRs, bandwidth, energy };
+
+  const isUtxo = chain === "btc" || chain === "ltc" || chain === "doge" || chain === "ada";
+  const vsize =
+    chain === "btc" || chain === "ltc"
+      ? 141 + (seed % 18)
+      : chain === "doge"
+        ? 226 + (seed % 24)
+        : chain === "ada"
+          ? 297 + (seed % 32)
+          : bandwidth;
+  const weight = vsize * 4;
+  const gasUsed = isUtxo
+    ? 0
+    : chain === "sol"
+      ? 150 + (seed % 350)
+      : chain === "trc20" || chain === "trx"
+        ? energy
+        : 46_109 + (seed % 4_200);
+  const gasLimit = isUtxo
+    ? 0
+    : chain === "sol"
+      ? 200_000
+      : chain === "trc20" || chain === "trx"
+        ? 100_000
+        : 65_000;
+
+  return {
+    blockNumber,
+    confirmations,
+    nonce,
+    confirmedSRs,
+    bandwidth,
+    energy,
+    vsize,
+    weight,
+    gasUsed,
+    gasLimit,
+  };
 }
 
 /** Build standard BIP-21 / EIP-681 payment URI for QR codes */

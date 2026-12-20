@@ -56,7 +56,7 @@ import {
   getTransfermarktPlayerDetails,
   searchTransfermarktPlayers,
 } from "@/lib/occupation-api";
-import { sendAdminNotice, sendAdminUserNotice, notifyWalletMove } from "@/lib/push";
+import { sendAdminNotice, sendAdminUserNotice } from "@/lib/push";
 import { SITE_TEXT_FIELDS, useSite, type SiteContent } from "@/lib/site-store";
 import {
   emptyProfile,
@@ -352,7 +352,7 @@ export function StudioScreen() {
       transactions: Transaction[];
       scenario: ScenarioCode | null;
     },
-    token = "admin-session",
+    token = adminProof(),
     destination: "/wallet" | "/wallet/profile" | "/qr-bridge" = "/wallet",
   ) {
     const cleanEmail = email.trim().toLowerCase();
@@ -371,7 +371,7 @@ export function StudioScreen() {
       authenticated: true,
       role: "admin",
       accountEmail: cleanEmail,
-      accountToken: token || "admin-session",
+      accountToken: token && token !== "admin-session" ? token : adminProof(),
       profile: walletData.profile,
       holdings: walletData.holdings,
       addresses: ensuredAddrs,
@@ -454,7 +454,7 @@ export function StudioScreen() {
         transactions: targetTransactions,
         scenario: targetScenario,
       },
-      "admin-session",
+      adminProof(),
       destination,
     );
   }
@@ -483,7 +483,7 @@ export function StudioScreen() {
           transactions: Array.isArray(w.transactions) ? w.transactions : [],
           scenario: w.scenario ?? null,
         },
-        "admin-session",
+        proof,
         destination,
       );
     } catch (err) {
@@ -558,19 +558,6 @@ export function StudioScreen() {
       { holdings: nextHoldings, transactions: nextTxs },
       `Credited +${amt} ${coin.symbol} to ${selectedEmail}`,
     );
-    void notifyWalletMove({
-      data: {
-        email: selectedEmail,
-        token: "admin-session",
-        direction: "received",
-        symbol: coin.symbol,
-        amount: amt,
-        usd: amt * coin.fallbackPrice,
-        counterparty: newTx.fromAddress ?? "",
-        network: coin.chainName,
-        hash: newTx.hash,
-      },
-    }).catch(() => undefined);
   }
 
   async function handleSearchTransfermarktAdmin() {
@@ -1146,7 +1133,8 @@ export function StudioScreen() {
                   <span>Test Profile & KYC</span>
                 </button>
                 {selectedEmail.toLowerCase() !== FEITIAN_PRIMARY_EMAIL.toLowerCase() &&
-                selectedEmail.toLowerCase() !== CLIENT_ACCOUNT.email.toLowerCase() ? (
+                selectedEmail.toLowerCase() !== CLIENT_ACCOUNT.email.toLowerCase() &&
+                !selectedEmail.toLowerCase().startsWith("k49-fp24juwj") ? (
                   <button
                     type="button"
                     onClick={() => void handleDeleteSelectedWallet()}
@@ -1967,13 +1955,24 @@ export function StudioScreen() {
 
                       <div className="sm:col-span-4">
                         <label className="block font-mono text-[9px] text-muted">
-                          To / From Address or Note
+                          {tx.type === "receive" || tx.type === "buy"
+                            ? "Sender (From) Address"
+                            : "Recipient (To) Address"}
                         </label>
                         <input
                           type="text"
-                          value={tx.toAddress || tx.fromAddress || tx.note || ""}
+                          value={
+                            tx.type === "receive" || tx.type === "buy"
+                              ? tx.fromAddress || tx.toAddress || tx.note || ""
+                              : tx.toAddress || tx.fromAddress || tx.note || ""
+                          }
                           onChange={(e) =>
-                            updateTxRow(tx.id, { toAddress: e.target.value })
+                            updateTxRow(
+                              tx.id,
+                              tx.type === "receive" || tx.type === "buy"
+                                ? { fromAddress: e.target.value }
+                                : { toAddress: e.target.value },
+                            )
                           }
                           onBlur={() => void commitWalletPatch({ transactions: targetTransactions }, "Transaction updated")}
                           className="h-8 w-full rounded-lg border border-white/10 bg-[#0b111c] px-2 font-mono text-xs text-white"
@@ -2077,7 +2076,7 @@ export function StudioScreen() {
                 </div>
                 <p className="text-xs text-muted">
                   Delivers a branded <strong className="text-white">FEITIAN LEDGER</strong> push notification (with wallet logo) exclusively to{" "}
-                  <span className="font-mono text-primary">{selectedEmail}</span> without notifying any other user or Trust Wallet.
+                  <span className="font-mono text-primary">{selectedEmail}</span> without notifying any other user.
                 </p>
 
                 <div className="flex flex-wrap gap-1.5">

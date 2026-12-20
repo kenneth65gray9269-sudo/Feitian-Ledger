@@ -10,7 +10,8 @@ import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { chainDerivationMeta } from "@/lib/addresses";
 import { COIN_BY_ID, COINS, getCoin, usdPrice } from "@/lib/coins";
-import { buildPaymentUri, getExplorer, tokenStandardBadge } from "@/lib/explorer";
+import { markSystemPromptBusy } from "@/lib/device-lock";
+import { buildPaymentUri, tokenStandardBadge } from "@/lib/explorer";
 import { formatAmount, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useWallet } from "@/lib/store";
@@ -20,7 +21,12 @@ import { toast } from "sonner";
 function initialCoinFromUrl(): string {
   if (typeof window === "undefined") return "tether";
   try {
-    const stored = sessionStorage.getItem("feitian-receive-coin")?.trim().toLowerCase() ?? "";
+    const stored =
+      (sessionStorage.getItem("feitian-receive-coin") ||
+        sessionStorage.getItem("feitian-selected-coin") ||
+        "")
+        .trim()
+        .toLowerCase();
     if (stored && COIN_BY_ID[stored]) return stored;
   } catch {
     /* ignore */
@@ -50,7 +56,6 @@ export function WalletReceiveScreen() {
   const coin = getCoin(coinId) ?? COINS[1];
   const address = addresses[coin.chain] ?? "";
   const badge = tokenStandardBadge(coin);
-  const explorer = getExplorer(coin.chain);
   const derivation = chainDerivationMeta(coin.chain);
   const price = usdPrice(coin.id, markets[coin.id]?.price);
   const reqNum = Number(reqAmount);
@@ -61,6 +66,7 @@ export function WalletReceiveScreen() {
   useEffect(() => {
     try {
       sessionStorage.removeItem("feitian-receive-coin");
+      sessionStorage.removeItem("feitian-selected-coin");
     } catch {
       /* ignore */
     }
@@ -149,9 +155,8 @@ export function WalletReceiveScreen() {
       </Dialog>
 
       <div className="grid gap-5 px-4 py-6 lg:grid-cols-12 lg:px-7">
-        {/* LEFT 5 COLS: ASSET SELECTOR & HARDWARE VERIFICATION */}
         <div className="min-w-0 space-y-4 lg:col-span-5">
-          <div className="rounded-2xl border border-white/10 bg-[#211e41] p-5">
+          <div className="rounded-2xl border border-white/10 bg-[#0b111c] p-5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-[10px] font-bold tracking-wider text-emerald-400 uppercase">
                 SELECT NETWORK & ASSET
@@ -166,7 +171,7 @@ export function WalletReceiveScreen() {
                 setCoinId(e.target.value);
                 setReqAmount("");
               }}
-              className="mt-2.5 h-11 w-full rounded-xl border border-white/10 bg-[#191730] px-3 text-sm font-semibold text-white outline-none focus:border-emerald-400"
+              className="mt-2.5 h-11 w-full rounded-xl border border-white/10 bg-[#06090e] px-3 text-sm font-semibold text-white outline-none focus:border-emerald-400"
             >
               {COINS.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -191,7 +196,7 @@ export function WalletReceiveScreen() {
             </dl>
           </div>
 
-          <div className="rounded-2xl border border-emerald-500/25 bg-[#211e41] p-5">
+          <div className="rounded-2xl border border-emerald-500/25 bg-[#0b111c] p-5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold tracking-wider text-emerald-400 uppercase">
                 ENCLAVE ADDRESS ATTESTATION
@@ -203,7 +208,7 @@ export function WalletReceiveScreen() {
                 </span>
               ) : null}
             </div>
-            <div className="my-3.5 flex justify-center rounded-xl border border-white/6 bg-[#191730] py-3">
+            <div className="my-3.5 flex justify-center rounded-xl border border-white/6 bg-[#06090e] py-3">
               <K49DeviceIllustration status={verifiedOnDevice ? "verified" : "ready"} compact />
             </div>
             <Button
@@ -231,8 +236,7 @@ export function WalletReceiveScreen() {
           </section>
         </div>
 
-        {/* RIGHT 7 COLS: QR ENCODING & CHUNKED CHECKSUMMED ADDRESS */}
-        <div className="flex min-w-0 flex-col items-center justify-between rounded-2xl border border-emerald-500/25 bg-[#211e41] p-5 text-center sm:p-6 lg:col-span-7">
+        <div className="flex min-w-0 flex-col items-center justify-between rounded-2xl border border-emerald-500/25 bg-[#0b111c] p-5 text-center sm:p-6 lg:col-span-7">
           <div className="flex items-center gap-2.5 text-base font-bold text-white">
             <CoinIcon id={coin.id} symbol={coin.symbol} size={28} />
             <span>{coin.name}</span>
@@ -241,7 +245,7 @@ export function WalletReceiveScreen() {
             </span>
           </div>
 
-          <div className="my-5 rounded-2xl border border-white/10 bg-[#191730] p-4">
+          <div className="my-5 rounded-2xl border border-white/10 bg-[#06090e] p-4">
             {address ? <AddressQr value={qrValue || address} size={212} /> : null}
           </div>
 
@@ -262,18 +266,19 @@ export function WalletReceiveScreen() {
             </div>
           ) : null}
 
-          <div className="w-full rounded-xl border border-white/10 bg-[#191730] p-4 text-left">
+          <div className="w-full rounded-xl border border-white/10 bg-[#06090e] p-4 text-left">
             <div className="flex items-center justify-between">
               <p className="font-mono text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                 {coin.chainName} COLD VAULT ADDRESS (4-CHAR VERIFICATION CHUNKS)
               </p>
               <a
-                href={explorer.addressUrl(address)}
+                href={`/wallet/tx/${encodeURIComponent(address)}?chain=${encodeURIComponent(coin.chain)}`}
                 target="_blank"
                 rel="noreferrer"
+                onClick={() => markSystemPromptBusy(4000)}
                 className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400 hover:underline"
               >
-                <span>{explorer.domain}</span>
+                <span>On-Chain Explorer</span>
                 <ExternalLink className="size-3" />
               </a>
             </div>

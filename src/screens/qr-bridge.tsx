@@ -34,7 +34,7 @@ import { AddressQr } from "@/components/qr-code";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
 import { applyServerWalletSnapshot, saveCloudNow } from "@/lib/cloud-sync";
 import { BALANCE_EPOCH, COINS } from "@/lib/coins";
-import { markSessionUnlocked, markSystemPromptBusy, saveActiveHardwareKey } from "@/lib/device-lock";
+import { clearSystemPromptBusy, markSessionUnlocked, markSystemPromptBusy, saveActiveHardwareKey } from "@/lib/device-lock";
 import { formatAmount, shortAddress } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
 import {
@@ -115,7 +115,7 @@ export function QrBridgeScreen() {
 
     // If session is connected to a specific Phone wallet, bind this Computer to that exact wallet!
     if (s.status === "connected" && s.walletEmail && s.wallet) {
-      const holderName = `${cleanFirst} ${cleanLast}`.trim() || s.walletEmail;
+      const holderName = `${cleanFirst} ${cleanLast}`.trim() || "BioPass K49 Vault";
       saveActiveHardwareKey({
         credentialId: `web3-qr-${s.walletEmail}`,
         keyLabel: holderName,
@@ -190,7 +190,7 @@ export function QrBridgeScreen() {
           if (active && connected.ok) {
             setSession(connected.session);
             hydrateFormFromSession(connected.session);
-            toast.success(`Web3 QR Bridge Connected to wallet ${connected.session.walletEmail}!`);
+            toast.success("Web3 QR Bridge connected to hardware vault!");
             return;
           }
         }
@@ -229,7 +229,7 @@ export function QrBridgeScreen() {
         if (res.ok && res.session.status === "connected" && res.session.walletEmail) {
           setSession(res.session);
           hydrateFormFromSession(res.session);
-          toast.success(`Phone wallet (${res.session.walletEmail}) connected and loaded on Computer!`);
+          toast.success("Phone hardware vault connected and loaded on Computer!");
         }
       } catch {
         /* ignore */
@@ -260,10 +260,25 @@ export function QrBridgeScreen() {
       }
       setSession(res.session);
       hydrateFormFromSession(res.session);
-      toast.success(`Connected to wallet ${res.session.walletEmail}!`);
+      toast.success("Connected to hardware vault!");
     } finally {
       setConnectingCode(false);
     }
+  }
+
+  function openFilePicker(inputEl: HTMLInputElement | null) {
+    if (!inputEl) return;
+    markSystemPromptBusy(60000);
+    if (typeof window !== "undefined") {
+      window.addEventListener(
+        "focus",
+        () => {
+          window.setTimeout(() => clearSystemPromptBusy(), 350);
+        },
+        { once: true },
+      );
+    }
+    inputEl.click();
   }
 
   function updateField<K extends keyof Profile>(key: K, value: Profile[K]) {
@@ -271,6 +286,7 @@ export function QrBridgeScreen() {
   }
 
   async function handleUploadImage(file: File | undefined, key: "avatarUrl" | "licensePhoto") {
+    clearSystemPromptBusy();
     if (!file) return;
     setUploading(key);
     try {
@@ -708,10 +724,7 @@ export function QrBridgeScreen() {
                 )}
                 <button
                   type="button"
-                  onClick={() => {
-                    markSystemPromptBusy(60000);
-                    avatarRef.current?.click();
-                  }}
+                  onClick={() => openFilePicker(avatarRef.current)}
                   className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-primary text-[#04120a]"
                 >
                   <Camera className="size-3" />
@@ -1013,10 +1026,7 @@ export function QrBridgeScreen() {
                   <button
                     type="button"
                     disabled={uploading === "licensePhoto"}
-                    onClick={() => {
-                      markSystemPromptBusy(60000);
-                      docRef.current?.click();
-                    }}
+                    onClick={() => openFilePicker(docRef.current)}
                     className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 text-xs font-bold text-primary hover:bg-emerald-500/25"
                   >
                     {uploading === "licensePhoto" ? (

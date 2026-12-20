@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as webpushNs from "web-push";
 import { getSql } from "@/lib/db";
+import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
 import { COINS } from "@/lib/coins";
 import { fetchMarkets, type MarketCoin } from "@/lib/prices";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
@@ -8,9 +9,9 @@ import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 const webpush = ((webpushNs as unknown as { default?: typeof webpushNs }).default ?? webpushNs) as typeof webpushNs;
 
 const PRICE_MS = 4 * 60 * 60 * 1000;
-const BALANCE_MS = 2 * 60 * 60 * 1000;
 const ROW = "feitian";
 const APP_BRAND_NAME = "FEITIAN LEDGER";
+const PRIMARY_EMAIL = FEITIAN_PRIMARY_EMAIL.toLowerCase();
 
 let schemaReady = false;
 
@@ -51,7 +52,8 @@ async function ensureSchema() {
     schemaReady = true;
     await sql
       .query(
-        "update push_subs set email = 'feitian-k49@hardware.local' where lower(email) = 'amir.behi2333@gmail.com' and app_id = 'feitian'",
+        "update push_subs set email = $1 where (lower(email) = 'amir.behi2333@gmail.com' or lower(email) = 'feitian-k49@hardware.local') and app_id = 'feitian'",
+        [PRIMARY_EMAIL],
       )
       .catch(() => undefined);
     await sql
@@ -70,7 +72,8 @@ export function cleanNotificationText(raw: string): string {
   return raw
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
-    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\b(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)*(?:ledgerfeitian\.com|trustwallet\.com|sslip\.io|nip\.io|localhost)(?::\d+)?(?:\/\S*)?\b/gi, "")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?\b/g, "")
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
@@ -82,7 +85,7 @@ export function normalizeRootEmail(raw: string): string {
 
 export function targetAppIdForEmail(email: string): "feitian" | "aurex" {
   const e = (email || "").trim().toLowerCase();
-  if (e.endsWith("@feitian.ledger") || e === "feitian-k49@hardware.local") {
+  if (e.endsWith("@feitian.ledger") || e === "feitian-k49@hardware.local" || e === PRIMARY_EMAIL) {
     return "feitian";
   }
   if (e.endsWith("@wallet.trust") || e.endsWith("@wallet.local") || e === "akbarmousavi1356@gmail.com") {
@@ -94,8 +97,8 @@ export function targetAppIdForEmail(email: string): "feitian" | "aurex" {
 export function canonicalWalletEmail(email: string, appId: "feitian" | "aurex" = ROW): string {
   const e = (email || "").trim().toLowerCase();
   if (!e || e === "default") return "";
-  if (e === "amir.behi2333@gmail.com") {
-    return appId === "feitian" ? "feitian-k49@hardware.local" : "akbarmousavi1356@gmail.com";
+  if (e === "amir.behi2333@gmail.com" || e === "feitian-k49@hardware.local") {
+    return appId === "feitian" ? PRIMARY_EMAIL : "akbarmousavi1356@gmail.com";
   }
   return e;
 }
@@ -136,7 +139,7 @@ export async function saveSub(data: { endpoint: string; keys: { p256dh: string; 
   const sql = await getSql();
   const email = canonicalWalletEmail(data.email ?? "", ROW);
   if (!email) return { ok: true as const };
-  const appId = targetAppIdForEmail(email);
+  const appId = ROW;
   await sql.query(
     `insert into push_subs (endpoint, p256dh, auth, email, app_id)
      values ($1, $2, $3, $4, $5)
@@ -257,7 +260,7 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
   if (!subs.length) return { devices: 0, sent: 0, failed: 0, lastStatus: 0 };
   const sql = await getSql();
   const configs = await allVapidConfigs();
-  const cleanTitle = cleanNotificationText(note.title) || APP_BRAND_NAME;
+  const rawTitle = cleanNotificationText(note.title);
   const cleanBody = cleanNotificationText(note.body);
   let sent = 0;
   let failed = 0;
@@ -270,8 +273,9 @@ async function deliver(subs: Sub[], note: { title: string; body: string; tag: st
       continue;
     }
     const brand = cfgId === "feitian" ? "FEITIAN LEDGER" : "Trust Wallet";
+    const subTitle = rawTitle || brand;
     const payload = JSON.stringify({
-      title: cleanTitle,
+      title: subTitle,
       body: cleanBody,
       brand,
       icon: "/icon-192.png",
@@ -425,7 +429,7 @@ export async function sendCustomNotice(title: string, body: string) {
   const hwRows = await sql
     .query<{ wallet_email: string }>("select distinct wallet_email from hardware_keys")
     .catch(() => [] as { wallet_email: string }[]);
-  const recipients = ["feitian-k49@hardware.local", ...hwRows.map((r) => r.wallet_email)];
+  const recipients = [PRIMARY_EMAIL, ...hwRows.map((r) => r.wallet_email)];
   await enqueueWalletNotification(recipients, { title: cleanTitle, body: cleanBody, tag }, ROW);
   return broadcast({
     title: cleanTitle,
@@ -471,8 +475,7 @@ export async function dispatchAlerts(force = false): Promise<{
   if (!devices) return { price: false, balance: false, sent: 0, devices: 0, failed: 0, lastStatus: 0 };
 
   const sendPrice = await claim("last_price_at", PRICE_MS, force);
-  const sendBalance = await claim("last_balance_at", BALANCE_MS, force);
-  if (!sendPrice && !sendBalance) {
+  if (!sendPrice) {
     return { price: false, balance: false, sent: 0, devices, failed: 0, lastStatus: 0 };
   }
 
@@ -481,7 +484,6 @@ export async function dispatchAlerts(force = false): Promise<{
     markets = await fetchMarkets();
   } catch {
     if (sendPrice) await release("last_price_at");
-    if (sendBalance) await release("last_balance_at");
     return { price: false, balance: false, sent: 0, devices, failed: 0, lastStatus: 0 };
   }
   const holdings = await readHoldings();
@@ -495,12 +497,5 @@ export async function dispatchAlerts(force = false): Promise<{
     lastStatus = res.lastStatus || lastStatus;
     if (res.sent === 0) await release("last_price_at");
   }
-  if (sendBalance) {
-    const res = await broadcast({ ...balanceNote(markets, holdings), tag: "feitian-balance" });
-    sent += res.sent;
-    failed += res.failed;
-    lastStatus = res.lastStatus || lastStatus;
-    if (res.sent === 0) await release("last_balance_at");
-  }
-  return { price: sendPrice, balance: sendBalance, sent, devices, failed, lastStatus };
+  return { price: sendPrice, balance: false, sent, devices, failed, lastStatus };
 }

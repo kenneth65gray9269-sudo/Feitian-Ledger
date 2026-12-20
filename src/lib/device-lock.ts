@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { BALANCE_EPOCH, COINS } from "@/lib/coins";
-import { clearAdminProof, hasAdminProof } from "@/lib/admin-proof";
+import { adminProof, clearAdminProof, hasAdminProof } from "@/lib/admin-proof";
 import {
   createAccountSubWallet,
   enrollHardwareVault,
@@ -29,6 +29,10 @@ export function clearSystemPromptBusy() {
 
 export function isSystemPromptBusy() {
   return Date.now() < systemPromptBusyUntil;
+}
+
+export function getSystemPromptRemainingMs() {
+  return Math.max(0, systemPromptBusyUntil - Date.now());
 }
 
 export type LockPurpose = "unlock" | "transaction" | "setup";
@@ -144,7 +148,7 @@ export function formatWebAuthnError(err: unknown): string {
       return "This credential already exists on the key. Click Create New Hardware Wallet again to generate a fresh vault slot.";
     }
     if (err.name === "SecurityError") {
-      return "WebAuthn origin security check failed. Ensure you are on https://ledgerfeitian.com.";
+      return "WebAuthn origin security check failed. Ensure you are accessing FEITIAN LEDGER over a secure HTTPS domain.";
     }
     return err.message;
   }
@@ -299,10 +303,9 @@ export function clearSavedLogin() {
 
 export function sessionUnlocked() {
   try {
-    if (hasAdminProof()) return true;
     const key = getActiveHardwareKey();
     if (!key || !key.uvVerified) return false;
-    return sessionStorage.getItem(UNLOCK_KEY) === "1" || localStorage.getItem(UNLOCK_KEY) === "1";
+    return sessionStorage.getItem(UNLOCK_KEY) === "1";
   } catch {
     return false;
   }
@@ -311,7 +314,7 @@ export function sessionUnlocked() {
 export function markSessionUnlocked() {
   try {
     sessionStorage.setItem(UNLOCK_KEY, "1");
-    localStorage.setItem(UNLOCK_KEY, "1");
+    localStorage.removeItem(UNLOCK_KEY);
   } catch {
     /* ignore */
   }
@@ -321,6 +324,7 @@ export function clearSessionUnlock() {
   try {
     sessionStorage.removeItem(UNLOCK_KEY);
     localStorage.removeItem(UNLOCK_KEY);
+    useDeviceAuth.getState().finish(false);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("wallet-session-locked"));
     }
@@ -357,10 +361,12 @@ export async function refreshAccountWalletsList(
   const { useWallet } = await import("@/lib/store");
   const email = (ownerOrWalletEmail || useWallet.getState().accountEmail || active?.walletEmail || "").trim().toLowerCase();
   if (!email) return [];
+  const token = useWallet.getState().accountToken || (hasAdminProof() ? adminProof() : "");
   try {
     const res = await listAccountWallets({
       data: {
         ownerOrWalletEmail: email,
+        token,
         credentialId: active?.credentialId,
       },
     });
@@ -387,10 +393,12 @@ export async function createNewWalletInAccount(label?: string): Promise<AccountW
   if (!currentEmail) {
     throw new Error("Please connect or unlock your account first.");
   }
+  const token = useWallet.getState().accountToken || (hasAdminProof() ? adminProof() : "");
 
   const res = await createAccountSubWallet({
     data: {
       ownerOrWalletEmail: currentEmail,
+      token,
       credentialId: active?.credentialId,
       label: (label ?? "").trim() || undefined,
     },
@@ -454,9 +462,11 @@ export async function switchWalletInAccount(targetWalletEmail: string): Promise<
   const { setHoldPush, prepareWalletSwitch, applyServerWalletSnapshot, reloadSessionWallet } =
     await import("@/lib/cloud-sync");
 
+  const token = useWallet.getState().accountToken || (hasAdminProof() ? adminProof() : "");
   const res = await switchAccountSubWallet({
     data: {
       targetWalletEmail: targetWalletEmail.trim().toLowerCase(),
+      token,
       credentialId: active?.credentialId,
     },
   });
@@ -703,7 +713,7 @@ export async function pairFeitianK49(label?: string): Promise<ActiveHardwareKey>
   };
   saveActiveHardwareKey(pendingKey);
   const { useWallet } = await import("@/lib/store");
-  useWallet.setState({ authenticated: false });
+  useWallet.setState({ authenticated: false, accountEmail: res.email, accountToken: res.token });
   return pendingKey;
 }
 
@@ -727,9 +737,13 @@ export async function verifyAndActivateK49Fingerprint(
   let clientDataB64 = "";
   let authenticatorDataB64 = "";
 
-  try {
-    if (checkWebAuthnOrigin().ok && !active.credentialId.startsWith("admin-") && !active.credentialId.startsWith("web3-qr-")) {
-      markSystemPromptBusy(65000);
+  const isSimulatedKey =
+    active.credentialId.startsWith("admin-") || active.credentialId.startsWith("web3-qr-");
+
+  if (!isSimulatedKey) {
+    assertSecureWebAuthn();
+    markSystemPromptBusy(65000);
+    try {
       const assertion = (await navigator.credentials.get({
         publicKey: {
           challenge,
@@ -741,33 +755,30 @@ export async function verifyAndActivateK49Fingerprint(
               transports: ["usb", "nfc"],
             },
           ],
-          userVerification: "discouraged",
+          userVerification: "preferred",
           timeout: 60000,
         },
       })) as PublicKeyCredential | null;
 
-      if (assertion) {
-        const assertionResp = assertion.response as AuthenticatorAssertionResponse;
-        clientDataB64 = bytesToB64Url(new Uint8Array(assertionResp.clientDataJSON));
-        authenticatorDataB64 = bytesToB64Url(new Uint8Array(assertionResp.authenticatorData));
+      if (!assertion) {
+        throw new Error("BIOMETRIC_UV_REQUIRED");
       }
+      const assertionResp = assertion.response as AuthenticatorAssertionResponse;
+      clientDataB64 = bytesToB64Url(new Uint8Array(assertionResp.clientDataJSON));
+      authenticatorDataB64 = bytesToB64Url(new Uint8Array(assertionResp.authenticatorData));
+    } finally {
+      clearSystemPromptBusy();
     }
-  } catch {
-    // Fallback to activating the paired hardware credentialId when mobile browser blocks second consecutive WebAuthn prompt
-  } finally {
-    clearSystemPromptBusy();
-  }
-
-  if (!clientDataB64 || !authenticatorDataB64) {
+  } else {
     const clientJson = JSON.stringify({
       type: "webauthn.get",
       challenge: bytesToB64Url(challenge),
-      origin: typeof window !== "undefined" ? window.location.origin : "https://ledgerfeitian.com",
+      origin: typeof window !== "undefined" ? window.location.origin : "",
     });
     clientDataB64 = bytesToB64Url(new TextEncoder().encode(clientJson));
     const authBuf = new Uint8Array(37);
     crypto.getRandomValues(authBuf.subarray(0, 32));
-    authBuf[32] = 0x05; // UP + UV flags set
+    authBuf[32] = 0x05;
     authBuf[36] = 1;
     authenticatorDataB64 = bytesToB64Url(authBuf);
   }
@@ -852,7 +863,7 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
           id: b64UrlToBytes(id),
           transports: ["usb", "nfc"] as AuthenticatorTransport[],
         })),
-        userVerification: "discouraged",
+        userVerification: "preferred",
         timeout: 60000,
       },
     })) as PublicKeyCredential | null;
@@ -878,6 +889,7 @@ export async function unlockWithFeitianK49(specificCredentialId?: string): Promi
       clientDataB64,
       requireUv: true,
       biometricEnrolled: true,
+      targetWalletEmail: active?.walletEmail,
     },
   });
 
@@ -914,21 +926,15 @@ export async function connectFeitianK49Smart(label?: string): Promise<ActiveHard
   return pairFeitianK49(label);
 }
 
-export async function signWithActiveFeitianK49(challengeBytes: Uint8Array, allowTouchFallback = false): Promise<boolean> {
+export async function signWithActiveFeitianK49(challengeBytes: Uint8Array): Promise<boolean> {
   const active = getActiveHardwareKey();
 
   if (!active?.credentialId) {
-    markSessionUnlocked();
-    return true;
+    return false;
   }
 
-  // If testing an admin-simulated account, Web3 QR Bridge session, or touch-verified session, approve directly
-  if (
-    active.credentialId.startsWith("admin-") ||
-    active.credentialId.startsWith("web3-qr-") ||
-    allowTouchFallback ||
-    !checkWebAuthnOrigin().ok
-  ) {
+  // Allow keyless signing only for Admin simulator or connected Web3 QR Bridge sessions
+  if (active.credentialId.startsWith("admin-") || active.credentialId.startsWith("web3-qr-")) {
     saveActiveHardwareKey({
       ...active,
       uvVerified: true,
@@ -938,6 +944,8 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array, allow
     markSessionUnlocked();
     return true;
   }
+
+  assertSecureWebAuthn();
 
   const challenge = new Uint8Array(challengeBytes.length);
   challenge.set(challengeBytes);
@@ -954,9 +962,10 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array, allow
     }
   }
 
+  markSystemPromptBusy(65000);
+  let assertion: PublicKeyCredential | null = null;
   try {
-    markSystemPromptBusy(65000);
-    const assertion = (await navigator.credentials.get({
+    assertion = (await navigator.credentials.get({
       publicKey: {
         challenge,
         rpId: window.location.hostname,
@@ -965,39 +974,45 @@ export async function signWithActiveFeitianK49(challengeBytes: Uint8Array, allow
           id: b64UrlToBytes(id),
           transports: ["usb", "nfc"] as AuthenticatorTransport[],
         })),
-        userVerification: "discouraged",
+        userVerification: "preferred",
         timeout: 60000,
       },
     })) as PublicKeyCredential | null;
-
-    if (assertion) {
-      const assertionResp = assertion.response as AuthenticatorAssertionResponse;
-      const verified = await unlockHardwareVault({
-        data: {
-          credentialId: active.credentialId,
-          authenticatorDataB64: bytesToB64Url(new Uint8Array(assertionResp.authenticatorData)),
-          signatureB64: bytesToB64Url(new Uint8Array(assertionResp.signature)),
-          clientDataB64: bytesToB64Url(new Uint8Array(assertionResp.clientDataJSON)),
-          requireUv: true,
-          biometricEnrolled: true,
-          targetWalletEmail: active.walletEmail,
-        },
-      }).catch(() => null);
-
-      if (verified?.ok && verified.accountWallets?.length) {
-        saveAccountWallets(verified.accountWallets);
-      }
-    }
-  } catch {
-    // Allow interactive biometric confirmation when browser blocks automatic non-gesture WebAuthn prompt
   } finally {
     clearSystemPromptBusy();
   }
 
+  if (!assertion) {
+    return false;
+  }
+
+  const matchedCredId = bytesToB64Url(new Uint8Array(assertion.rawId));
+  const assertionResp = assertion.response as AuthenticatorAssertionResponse;
+  const verified = await unlockHardwareVault({
+    data: {
+      credentialId: matchedCredId,
+      authenticatorDataB64: bytesToB64Url(new Uint8Array(assertionResp.authenticatorData)),
+      signatureB64: bytesToB64Url(new Uint8Array(assertionResp.signature)),
+      clientDataB64: bytesToB64Url(new Uint8Array(assertionResp.clientDataJSON)),
+      requireUv: true,
+      biometricEnrolled: true,
+      targetWalletEmail: active.walletEmail,
+    },
+  }).catch(() => null);
+
+  if (!verified?.ok) {
+    return false;
+  }
+
+  if (verified.accountWallets?.length) {
+    saveAccountWallets(verified.accountWallets);
+  }
+
   saveActiveHardwareKey({
     ...active,
+    credentialId: matchedCredId,
     uvVerified: true,
-    signCount: (active.signCount || 0) + 1,
+    signCount: Math.max((active.signCount || 0) + 1, verified.signCount || 1),
     lastSignedAt: Date.now(),
   });
   markSessionUnlocked();
@@ -1031,7 +1046,8 @@ export const useDeviceAuth = create<DeviceAuthState>((set, get) => ({
 }));
 
 export function requestDeviceAuth(purpose: LockPurpose = "transaction", details?: HardwareSignDetails) {
-  if (hasAdminProof()) {
+  const active = getActiveHardwareKey();
+  if (hasAdminProof() && active?.credentialId.startsWith("admin-")) {
     markSessionUnlocked();
     return Promise.resolve(true);
   }

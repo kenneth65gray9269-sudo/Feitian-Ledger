@@ -31,7 +31,7 @@ import { useMarketMap } from "@/hooks/use-markets";
 import { useCloud } from "@/lib/cloud-sync";
 import { usdPrice } from "@/lib/coins";
 import { formatAmount, formatUsdFull } from "@/lib/format";
-import { useBroadcastBanner } from "@/lib/send-pipeline";
+import { sanitizeClientNotice, useBroadcastBanner } from "@/lib/send-pipeline";
 import { getActiveHardwareKey } from "@/lib/device-lock";
 import { hasAdminProof } from "@/lib/admin-proof";
 import { useWallet } from "@/lib/store";
@@ -163,21 +163,27 @@ export function WalletShell({
   ];
 
   const quickFabActions = [
-    { to: "/wallet/send", icon: ArrowUpRight, label: "Send", sub: "K49 Clear-Sign", color: "bg-[#704ef4]" },
-    { to: "/wallet/receive", icon: ArrowDownLeft, label: "Receive", sub: "Cold Vault QR", color: "bg-[#393a65]" },
-    { to: "/wallet/swap", icon: RefreshCw, label: "Swap", sub: "Instant DEX", color: "bg-[#393a65]" },
-    { to: "/wallet/buy", icon: CreditCard, label: "Price Dial", sub: "Buy Crypto", color: "bg-[#704ef4]" },
-    { to: "/wallet/perps", icon: InfinityIcon, label: "Perps", sub: "Up to 50×", color: "bg-[#393a65]" },
-    { to: "/wallet/activity", icon: Activity, label: "Activity", sub: "Block Explorer", color: "bg-[#393a65]" },
+    { to: "/wallet/send", icon: ArrowUpRight, label: "Send", sub: "K49 Clear-Sign", color: "bg-[#05d18c] text-[#04110b]" },
+    { to: "/wallet/receive", icon: ArrowDownLeft, label: "Receive", sub: "Cold Vault QR", color: "bg-[#101726] text-[#05d18c]" },
+    { to: "/wallet/swap", icon: RefreshCw, label: "Swap", sub: "Instant DEX", color: "bg-[#101726] text-[#00d4ff]" },
+    { to: "/wallet/buy", icon: CreditCard, label: "Price Dial", sub: "Buy Crypto", color: "bg-[#05d18c] text-[#04110b]" },
+    { to: "/wallet/perps", icon: InfinityIcon, label: "Perps", sub: "Up to 50×", color: "bg-[#101726] text-[#00d4ff]" },
+    { to: "/wallet/activity", icon: Activity, label: "Activity", sub: "Block Explorer", color: "bg-[#101726] text-[#05d18c]" },
   ] as const;
 
+  const displayEnclaveLabel =
+    activeKey?.keyLabel ||
+    (accountEmail && !accountEmail.endsWith("@feitian.ledger") && !accountEmail.endsWith("@hardware.local")
+      ? accountEmail
+      : "CC EAL6+ Enclave");
+
   return (
-    <div className="min-h-dvh bg-[#1d1b32] text-white">
+    <div className="min-h-dvh bg-[#06090e] text-white">
       <AlertScheduler />
       <SendSettler />
 
       {broadcastBanner ? (
-        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4">
+        <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--safe-top)+0.75rem)] z-50 flex justify-center px-4">
           <button
             type="button"
             onClick={dismissBroadcast}
@@ -200,12 +206,12 @@ export function WalletShell({
               </div>
               <p className="mt-0.5 truncate font-display text-sm font-bold leading-snug text-white">
                 {broadcastBanner.title
-                  ? broadcastBanner.title
+                  ? sanitizeClientNotice(broadcastBanner.title) || "FEITIAN LEDGER"
                   : `${broadcastBanner.direction === "received" ? "Received +" : "Sent -"}${formatAmount(broadcastBanner.amount ?? 0, 8)} ${broadcastBanner.symbol ?? ""}`}
               </p>
               <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/75">
                 {broadcastBanner.body
-                  ? broadcastBanner.body
+                  ? sanitizeClientNotice(broadcastBanner.body)
                   : broadcastBanner.direction === "received"
                     ? "On-chain transfer confirmed in your FEITIAN BioPass K49 hardware vault"
                     : "Signed & broadcast by FEITIAN BioPass K49"}
@@ -219,8 +225,8 @@ export function WalletShell({
         <div className="min-h-dvh">{children}</div>
       ) : (
         <div className="mx-auto flex min-h-dvh w-full max-w-[1440px]">
-          {/* DESKTOP SIDEBAR RAIL (lg+) — Royal Violet Figma Theme */}
-          <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-white/8 bg-[#17152a]/95 lg:flex">
+          {/* DESKTOP SIDEBAR RAIL (lg+) — Feitian Hardware Carbon-Emerald Theme */}
+          <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-white/8 bg-[#0b111c]/95 lg:flex">
             <div className="flex h-16 items-center gap-3 border-b border-white/8 px-5">
               <Link to="/wallet" className="flex items-center gap-3">
                 <LogoMark size={30} />
@@ -228,7 +234,7 @@ export function WalletShell({
                   <p className="font-display text-xs font-bold tracking-[0.1em] text-white uppercase">
                     FEITIAN VAULT
                   </p>
-                  <p className="font-mono text-[10px] text-[#9e86ff]">BIOPASS FIDO2 K49</p>
+                  <p className="font-mono text-[10px] text-[#05d18c]">BIOPASS FIDO2 K49</p>
                 </div>
               </Link>
             </div>
@@ -236,11 +242,11 @@ export function WalletShell({
             {/* Hardware Status Pill */}
             <div className="figma-surface mx-3.5 mt-3.5 rounded-2xl p-3.5">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#45e3c8]">
-                  <span className="size-1.5 rounded-full bg-[#45e3c8] animate-pulse" />
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+                  <span className="size-1.5 rounded-full bg-[#05d18c] animate-pulse" />
                   K49 CONNECTED
                 </span>
-                <span className="rounded-full bg-[#704ef4]/25 px-2 py-0.5 font-mono text-[9px] font-semibold text-[#cbbcff]">
+                <span className="rounded-full bg-[#05d18c]/20 px-2 py-0.5 font-mono text-[9px] font-semibold text-[#00d4ff]">
                   CTAP2.1
                 </span>
               </div>
@@ -269,11 +275,11 @@ export function WalletShell({
                           className={cn(
                             "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition-all",
                             active
-                              ? "bg-[#704ef4] text-white shadow-[0_8px_22px_rgba(112,78,244,0.45)]"
-                              : "text-[#a7a7a7] hover:bg-[#211e41] hover:text-white",
+                              ? "bg-[#05d18c] font-bold text-[#04110b] shadow-[0_8px_22px_rgba(5,209,140,0.3)]"
+                              : "text-[#a7a7a7] hover:bg-[#101726] hover:text-white",
                           )}
                         >
-                          <item.icon className={cn("size-4 shrink-0", active ? "text-white" : "text-[#a7a7a7]")} />
+                          <item.icon className={cn("size-4 shrink-0", active ? "text-[#04110b]" : "text-[#a7a7a7]")} />
                           <span className="truncate">{item.label}</span>
                         </Link>
                       );
@@ -299,11 +305,11 @@ export function WalletShell({
             </nav>
 
             <div className="border-t border-white/8 p-3.5">
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#211e41] px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#101726] px-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Cpu className="size-3.5 shrink-0 text-[#9e86ff]" />
+                  <Cpu className="size-3.5 shrink-0 text-[#05d18c]" />
                   <span className="truncate font-mono text-[10px] text-[#a7a7a7]">
-                    {accountEmail || "CC EAL6+ Enclave"}
+                    {displayEnclaveLabel}
                   </span>
                 </div>
                 <button
@@ -328,8 +334,8 @@ export function WalletShell({
               className={cn(
                 "sticky top-[var(--safe-top)] z-20 flex h-15 items-center justify-between gap-3 px-4 backdrop-blur-md lg:px-7",
                 home
-                  ? "border-b border-white/6 bg-[#1d1b32]/85"
-                  : "border-b border-white/8 bg-[#1d1b32]/95",
+                  ? "border-b border-white/6 bg-[#06090e]/85"
+                  : "border-b border-white/8 bg-[#06090e]/95",
               )}
             >
               <div className="flex min-w-0 items-center gap-3">
@@ -337,7 +343,7 @@ export function WalletShell({
                   <button
                     type="button"
                     onClick={goBack}
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#211e41] text-white shadow-[inset_0_2px_14px_rgba(54,50,90,0.8)] hover:bg-[#2b2752]"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#0b111c] text-white shadow-[inset_0_2px_14px_rgba(5,209,140,0.12)] hover:bg-[#101726]"
                     aria-label="Back"
                   >
                     <ArrowLeft className="size-4" />
@@ -362,8 +368,8 @@ export function WalletShell({
               </div>
 
               <div className="flex items-center gap-2">
-                <div className="hidden items-center gap-2 rounded-full bg-[#211e41] px-3.5 py-1.5 font-mono text-[11px] shadow-[inset_0_2px_14px_rgba(54,50,90,0.7)] xl:flex">
-                  <span className="size-1.5 rounded-full bg-[#45e3c8] animate-pulse" />
+                <div className="hidden items-center gap-2 rounded-full bg-[#0b111c] px-3.5 py-1.5 font-mono text-[11px] shadow-[inset_0_2px_14px_rgba(5,209,140,0.1)] xl:flex">
+                  <span className="size-1.5 rounded-full bg-[#05d18c] animate-pulse" />
                   <span className="text-[#a7a7a7]">BTC</span>
                   <span className="font-semibold text-white tabular">{formatUsdFull(btcPx)}</span>
                   <span className="text-white/20">|</span>
@@ -376,7 +382,7 @@ export function WalletShell({
                     "hidden items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-[10px] font-semibold sm:inline-flex",
                     cloudPhase === "local"
                       ? "bg-amber-500/15 text-amber-300"
-                      : "bg-[#211e41] text-[#45e3c8]",
+                      : "bg-[#0b111c] text-[#05d18c]",
                   )}
                 >
                   <ShieldCheck className="size-3.5" />
@@ -396,7 +402,7 @@ export function WalletShell({
                 <Link
                   to="/qr-bridge"
                   title="Web3 QR Bridge"
-                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#211e41] text-[#d3ceff] hover:bg-[#2b2752] hover:text-white"
+                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#0b111c] text-[#00d4ff] hover:bg-[#101726] hover:text-white"
                 >
                   <QrCode className="size-4" />
                 </Link>
@@ -404,7 +410,7 @@ export function WalletShell({
                 <button
                   type="button"
                   onClick={toggleHide}
-                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#211e41] text-[#d3ceff] hover:bg-[#2b2752] hover:text-white"
+                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#0b111c] text-slate-300 hover:bg-[#101726] hover:text-white"
                   aria-label={hide ? "Show balances" : "Hide balances"}
                 >
                   {hide ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
@@ -413,7 +419,7 @@ export function WalletShell({
                 <Link
                   to="/wallet/profile"
                   title="Identity & KYC"
-                  className="inline-flex size-9 items-center justify-center overflow-hidden rounded-full border border-[#704ef4]/45 bg-[#211e41] text-[#d3ceff]"
+                  className="inline-flex size-9 items-center justify-center overflow-hidden rounded-full border border-[#05d18c]/45 bg-[#0b111c] text-[#05d18c]"
                 >
                   {profile.avatarUrl || profile.footballer?.imageUrl ? (
                     <img
@@ -433,7 +439,7 @@ export function WalletShell({
                     void navigate({ to: "/login" });
                   }}
                   title="Disconnect Security Key"
-                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#211e41] text-[#a7a7a7] hover:text-rose-400 lg:hidden"
+                  className="inline-flex size-9 items-center justify-center rounded-full bg-[#0b111c] text-[#a7a7a7] hover:text-rose-400 lg:hidden"
                 >
                   <LogOut className="size-4" />
                 </button>
@@ -455,99 +461,97 @@ export function WalletShell({
               >
                 <div className="mb-3 flex items-center justify-between px-1">
                   <p className="text-sm font-semibold text-white">Hardware Vault Operations</p>
-                  <button
-                    type="button"
-                    onClick={() => setFabOpen(false)}
-                    className="rounded-full bg-[#1d1b32] p-1 text-[#a7a7a7] hover:text-white"
-                  >
-                    <X className="size-4" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {quickFabActions.map((act) => (
-                    <Link
-                      key={act.to}
-                      to={act.to}
+                    <button
+                      type="button"
                       onClick={() => setFabOpen(false)}
-                      className="flex flex-col items-center rounded-2xl bg-[#1d1b32]/90 p-3 text-center transition-transform hover:scale-[1.02]"
+                      className="rounded-full bg-[#06090e] p-1 text-[#a7a7a7] hover:text-white"
                     >
-                      <span
-                        className={cn(
-                          "flex size-10 items-center justify-center rounded-full text-white shadow-[0_6px_18px_rgba(112,78,244,0.35)]",
-                          act.color,
-                        )}
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {quickFabActions.map((act) => (
+                      <Link
+                        key={act.to}
+                        to={act.to}
+                        onClick={() => setFabOpen(false)}
+                        className="flex flex-col items-center rounded-2xl bg-[#06090e]/90 p-3 text-center transition-transform hover:scale-[1.02]"
                       >
-                        <act.icon className="size-4" />
-                      </span>
-                      <span className="mt-2 text-xs font-semibold text-white">{act.label}</span>
-                      <span className="mt-0.5 text-[10px] text-[#a7a7a7]">{act.sub}</span>
-                    </Link>
-                  ))}
+                        <span
+                          className={cn(
+                            "flex size-10 items-center justify-center rounded-full shadow-[0_6px_18px_rgba(5,209,140,0.25)]",
+                            act.color,
+                          )}
+                        >
+                          <act.icon className="size-4" />
+                        </span>
+                        <span className="mt-2 text-xs font-semibold text-white">{act.label}</span>
+                        <span className="mt-0.5 text-[10px] text-[#a7a7a7]">{act.sub}</span>
+                      </Link>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          {/* FIGMA SCULPTED CURVED WAVE BOTTOM NAVIGATION BAR + GLOWING '+' ORB (Mobile/Tablet < lg) */}
-          <nav
-            aria-label="Mobile navigation"
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center pb-[env(safe-area-inset-bottom)] lg:hidden"
-          >
-            <div className="pointer-events-auto relative h-[96px] w-full max-w-md">
-              {/* Exact Figma Vector 12 Wave Background */}
-              <img
-                src="/figma/nav-wave.svg"
-                alt=""
-                width={375}
-                height={100}
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[86px] w-full select-none drop-shadow-[0_-10px_28px_rgba(10,8,24,0.65)]"
-              />
+            {/* MOBILE BOTTOM NAVIGATION BAR + GLOWING '+' ORB (Mobile/Tablet < lg) */}
+            <nav
+              aria-label="Mobile navigation"
+              className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center pb-[env(safe-area-inset-bottom)] lg:hidden"
+            >
+              <div className="pointer-events-auto relative h-[96px] w-full max-w-md">
+                <img
+                  src="/figma/nav-wave.svg"
+                  alt=""
+                  width={375}
+                  height={100}
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[86px] w-full select-none drop-shadow-[0_-10px_28px_rgba(6,9,14,0.85)]"
+                />
 
-              {/* Center Glowing Violet '+' Orb (Figma node 0:71) */}
-              <button
-                type="button"
-                onClick={() => setFabOpen((v) => !v)}
-                aria-label="Open quick actions"
-                className={cn(
-                  "absolute top-0 left-1/2 flex size-[60px] -translate-x-1/2 items-center justify-center rounded-full bg-gradient-to-tr from-[#6342e8] via-[#704ef4] to-[#9b7dff] text-white shadow-[0_0_32px_rgba(112,78,244,0.9)] transition-transform active:scale-95",
-                  fabOpen && "rotate-45",
-                )}
-              >
-                <Plus className="size-7" strokeWidth={2.2} />
-              </button>
+                {/* Center Glowing Emerald '+' Orb */}
+                <button
+                  type="button"
+                  onClick={() => setFabOpen((v) => !v)}
+                  aria-label="Open quick actions"
+                  className={cn(
+                    "absolute top-0 left-1/2 flex size-[60px] -translate-x-1/2 items-center justify-center rounded-full bg-gradient-to-tr from-[#05d18c] via-[#19e39e] to-[#00d4ff] text-[#04110b] shadow-[0_0_32px_rgba(5,209,140,0.75)] transition-transform active:scale-95",
+                    fabOpen && "rotate-45",
+                  )}
+                >
+                  <Plus className="size-7" strokeWidth={2.4} />
+                </button>
 
-              {/* 4 Symmetric Icon Slots Matching Figma 0:62 (Home, Portfolio/Markets | Settings, Profile) */}
-              <div className="absolute inset-x-0 bottom-0 flex h-[64px] items-center justify-between px-8">
-                <div className="flex items-center gap-11">
-                  <Link
-                    to="/wallet"
-                    aria-label="Home"
-                    className={cn(
-                      "flex flex-col items-center justify-center transition-colors",
-                      isHome ? "text-white" : "text-[#a7a7a7] hover:text-white",
-                    )}
-                  >
-                    <Home className={cn("size-5", isHome && "fill-white")} />
-                  </Link>
-                  <Link
-                    to="/wallet/markets"
-                    aria-label="Markets & Trends"
-                    className={cn(
-                      "flex flex-col items-center justify-center transition-colors",
-                      path.startsWith("/wallet/markets") || path.startsWith("/wallet/buy")
-                        ? "text-white"
-                        : "text-[#a7a7a7] hover:text-white",
-                    )}
-                  >
-                    <PieChart
+                <div className="absolute inset-x-0 bottom-0 flex h-[64px] items-center justify-between px-8">
+                  <div className="flex items-center gap-11">
+                    <Link
+                      to="/wallet"
+                      aria-label="Home"
                       className={cn(
-                        "size-5",
-                        (path.startsWith("/wallet/markets") || path.startsWith("/wallet/buy")) &&
-                          "text-[#9e86ff]",
+                        "flex flex-col items-center justify-center transition-colors",
+                        isHome ? "text-[#05d18c]" : "text-[#a7a7a7] hover:text-white",
                       )}
-                    />
-                  </Link>
-                </div>
+                    >
+                      <Home className={cn("size-5", isHome && "fill-[#05d18c]")} />
+                    </Link>
+                    <Link
+                      to="/wallet/markets"
+                      aria-label="Markets & Trends"
+                      className={cn(
+                        "flex flex-col items-center justify-center transition-colors",
+                        path.startsWith("/wallet/markets") || path.startsWith("/wallet/buy")
+                          ? "text-[#05d18c]"
+                          : "text-[#a7a7a7] hover:text-white",
+                      )}
+                    >
+                      <PieChart
+                        className={cn(
+                          "size-5",
+                          (path.startsWith("/wallet/markets") || path.startsWith("/wallet/buy")) &&
+                            "text-[#05d18c]",
+                        )}
+                      />
+                    </Link>
+                  </div>
 
                 <div className="flex items-center gap-11">
                   <Link

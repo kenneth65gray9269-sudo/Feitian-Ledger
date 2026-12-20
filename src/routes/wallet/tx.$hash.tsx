@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
   ArrowDownLeft,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  Blocks,
   Check,
   CheckCircle2,
   Clock,
@@ -19,13 +18,15 @@ import {
   Search,
   ShieldCheck,
   Wallet,
+  XCircle,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { CoinIcon } from "@/components/coin-icon";
 import { AddressQr } from "@/components/qr-code";
+import { useMarketMap } from "@/hooks/use-markets";
 import { sha256, bytesToHex, detectAddressCompatibleCoins } from "@/lib/addresses";
-import { COIN_BY_ID, COINS, getCoin, getFeeCoin, getTokenSpec } from "@/lib/coins";
+import { COIN_BY_ID, COINS, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
 import { deriveTxChainMeta } from "@/lib/explorer";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { useWallet, type Transaction } from "@/lib/store";
@@ -46,6 +47,7 @@ interface ChainExplorerTheme {
   architecture: "utxo" | "tron" | "evm" | "sol" | "xrp" | "account";
   accentHex: string;
   secondaryHex: string;
+  textOnAccent: "#05070b" | "#ffffff";
   bgGradient: string;
   headerBg: string;
   producerLabel: string;
@@ -63,6 +65,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "utxo",
     accentHex: "#f7931a",
     secondaryHex: "#8b5cf6",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#141625] via-[#0e101a] to-[#090b12]",
     headerBg: "bg-[#11131f]/95 border-[#8b5cf6]/30",
     producerLabel: "Mining Pool",
@@ -78,6 +81,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "tron",
     accentHex: "#ff2b2b",
     secondaryHex: "#05d18c",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#1c0f13] via-[#0e1118] to-[#080a0f]",
     headerBg: "bg-[#140c10]/95 border-[#ff2b2b]/35",
     producerLabel: "Super Representative",
@@ -93,6 +97,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "tron",
     accentHex: "#ff2b2b",
     secondaryHex: "#05d18c",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#1c0f13] via-[#0e1118] to-[#080a0f]",
     headerBg: "bg-[#140c10]/95 border-[#ff2b2b]/35",
     producerLabel: "Super Representative",
@@ -108,6 +113,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "evm",
     accentHex: "#38bdf8",
     secondaryHex: "#627eea",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#0e1729] via-[#0b101b] to-[#070a12]",
     headerBg: "bg-[#0c1424]/95 border-[#38bdf8]/30",
     producerLabel: "Fee Recipient / Builder",
@@ -123,6 +129,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "evm",
     accentHex: "#F0B90B",
     secondaryHex: "#f59e0b",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#1c170b] via-[#101218] to-[#080a0e]",
     headerBg: "bg-[#16130b]/95 border-[#F0B90B]/35",
     producerLabel: "Active Validator",
@@ -138,6 +145,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "sol",
     accentHex: "#14F195",
     secondaryHex: "#9945FF",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#0d1c1e] via-[#0d101b] to-[#080910]",
     headerBg: "bg-[#0c1519]/95 border-[#14F195]/35",
     producerLabel: "Slot Leader",
@@ -153,6 +161,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "xrp",
     accentHex: "#00AAE4",
     secondaryHex: "#38bdf8",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#0b1924] via-[#0a1018] to-[#06090e]",
     headerBg: "bg-[#0a1520]/95 border-[#00AAE4]/35",
     producerLabel: "UNL Validator Quorum",
@@ -168,6 +177,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "utxo",
     accentHex: "#345D9D",
     secondaryHex: "#60a5fa",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#101829] via-[#0c101a] to-[#07090f]",
     headerBg: "bg-[#0e1524]/95 border-[#60a5fa]/30",
     producerLabel: "Scrypt Pool",
@@ -183,6 +193,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "utxo",
     accentHex: "#C2A633",
     secondaryHex: "#fbbf24",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#1b170b] via-[#101116] to-[#08090d]",
     headerBg: "bg-[#17140a]/95 border-[#C2A633]/35",
     producerLabel: "AuxPoW Miner",
@@ -198,6 +209,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "utxo",
     accentHex: "#3b82f6",
     secondaryHex: "#0033AD",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#0c162b] via-[#0a101c] to-[#060910]",
     headerBg: "bg-[#0b1426]/95 border-[#3b82f6]/35",
     producerLabel: "Slot Leader Stake Pool",
@@ -213,6 +225,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "evm",
     accentHex: "#E84142",
     secondaryHex: "#f87171",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#1f0e11] via-[#101118] to-[#08090e]",
     headerBg: "bg-[#190c0e]/95 border-[#E84142]/35",
     producerLabel: "Avalanche Validator",
@@ -228,10 +241,11 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "evm",
     accentHex: "#8247E5",
     secondaryHex: "#a855f7",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#170f29] via-[#0e0f1a] to-[#07080f]",
     headerBg: "bg-[#140d24]/95 border-[#8247E5]/35",
     producerLabel: "Bor Validator",
-    producers: [" Luganodes Polygon", "Stakin PoS", "Chorus One Bor", "Allnodes Polygon"],
+    producers: ["Luganodes Polygon", "Stakin PoS", "Chorus One Bor", "Allnodes Polygon"],
     feeUnitLabel: "Gwei (Bor)",
   },
   dot: {
@@ -243,10 +257,11 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "account",
     accentHex: "#E6007A",
     secondaryHex: "#f472b6",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#1f0c18] via-[#101018] to-[#07080d]",
     headerBg: "bg-[#1a0a14]/95 border-[#E6007A]/35",
     producerLabel: "Relay Validator",
-    producers: ["Zug Capital DOT", "P2P.org Polkadot", "Jaco Validator", " Stakefish DOT"],
+    producers: ["Zug Capital DOT", "P2P.org Polkadot", "Jaco Validator", "Stakefish DOT"],
     feeUnitLabel: "Planck Weight Fee",
   },
   atom: {
@@ -258,6 +273,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "account",
     accentHex: "#818cf8",
     secondaryHex: "#6366f1",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#111329] via-[#0c0e1a] to-[#07080f]",
     headerBg: "bg-[#0f1124]/95 border-[#818cf8]/35",
     producerLabel: "CometBFT Proposer",
@@ -273,6 +289,7 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "account",
     accentHex: "#0098EA",
     secondaryHex: "#38bdf8",
+    textOnAccent: "#ffffff",
     bgGradient: "from-[#0a1826] via-[#0b1018] to-[#06090e]",
     headerBg: "bg-[#091420]/95 border-[#0098EA]/35",
     producerLabel: "Masterchain Validator",
@@ -288,34 +305,87 @@ const CHAIN_THEMES: Record<string, ChainExplorerTheme> = {
     architecture: "account",
     accentHex: "#00EC97",
     secondaryHex: "#10b981",
+    textOnAccent: "#05070b",
     bgGradient: "from-[#0a1f18] via-[#0b1216] to-[#06090c]",
     headerBg: "bg-[#091914]/95 border-[#00EC97]/35",
     producerLabel: "Chunk Producer",
     producers: ["AstroStakers", "MetaPool NEAR", "Zavodil Node", "Figment NEAR"],
     feeUnitLabel: "Tgas (10¹² Gas)",
   },
+  sui: {
+    chain: "sui",
+    explorerName: "Suiscan · Sui Move Explorer",
+    explorerSubtitle: "Sui Mainnet Mysticeti DAG & Move Object Ledger",
+    networkTitle: "Sui Mainnet (Mysticeti DAG / Move)",
+    consensusBadge: "Mysticeti BFT DAG · Sub-Second Finality",
+    architecture: "account",
+    accentHex: "#4DA2FF",
+    secondaryHex: "#38bdf8",
+    textOnAccent: "#05070b",
+    bgGradient: "from-[#0b1829] via-[#0a101b] to-[#060910]",
+    headerBg: "bg-[#091424]/95 border-[#4DA2FF]/35",
+    producerLabel: "Mysticeti Validator",
+    producers: ["Mysten Labs #1", "Suiscan Validator", "Figment SUI", "Chorus One SUI"],
+    feeUnitLabel: "MIST Computation Fee",
+  },
 };
+
+const ALL_SWITCHER_CHAINS = [
+  "btc",
+  "trc20",
+  "trx",
+  "eth",
+  "bnb",
+  "sol",
+  "xrp",
+  "ltc",
+  "doge",
+  "ada",
+  "avax",
+  "pol",
+  "dot",
+  "atom",
+  "ton",
+  "near",
+  "sui",
+] as const;
 
 function getChainExplorerTheme(chain: string): ChainExplorerTheme {
   const key = (chain || "btc").toLowerCase();
   return CHAIN_THEMES[key] ?? CHAIN_THEMES.btc;
 }
 
-function deriveBlockHash(txHash: string, blockNumber: number | null): string {
-  const raw = `${txHash}:${blockNumber ?? 0}:block-header`;
-  const digest = sha256(new TextEncoder().encode(raw));
-  return `000000000019d668${bytesToHex(digest).slice(16, 64)}`;
+function deriveBlockHash(txHash: string, blockNumber: number | null, chain: string): string {
+  if (blockNumber === null) return "Mempool Pending (Unmined)";
+  const raw = `${chain}:${txHash}:${blockNumber}:block-header`;
+  const hex = bytesToHex(sha256(new TextEncoder().encode(raw)));
+  if (chain === "btc" || chain === "ltc" || chain === "doge") {
+    return `000000000019d668${hex.slice(16, 64)}`;
+  }
+  if (chain === "eth" || chain === "bnb" || chain === "avax" || chain === "pol" || chain === "sui" || chain === "dot") {
+    return `0x${hex}`;
+  }
+  return hex;
 }
 
 function StandaloneMultiChainExplorerPage() {
   const { hash } = Route.useParams();
   const navigate = useNavigate();
+  const locationSearch = useRouterState({ select: (s) => s.location.searchStr });
+  const markets = useMarketMap();
   const localTransactions = useWallet((s) => s.transactions);
   const localAddresses = useWallet((s) => s.addresses);
   const localHoldings = useWallet((s) => s.holdings);
 
+  const urlChainHint = useMemo(() => {
+    const params = new URLSearchParams(locationSearch || "");
+    const c = (params.get("chain") || "").trim().toLowerCase();
+    return c && CHAIN_THEMES[c] ? c : "";
+  }, [locationSearch]);
+
   const [activeQuery, setActiveQuery] = useState(() => decodeURIComponent(hash || "").trim());
   const [searchInput, setSearchInput] = useState(() => decodeURIComponent(hash || "").trim());
+  const [chainOverride, setChainOverride] = useState<string>(urlChainHint);
   const [serverResult, setServerResult] = useState<ExplorerLookupResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
@@ -325,14 +395,18 @@ function StandaloneMultiChainExplorerPage() {
     const clean = decodeURIComponent(hash || "").trim();
     setActiveQuery(clean);
     setSearchInput(clean);
-  }, [hash]);
+    setChainOverride(urlChainHint);
+  }, [hash, urlChainHint]);
 
   useEffect(() => {
     const q = activeQuery.trim();
     if (!q) return;
     let cancelled = false;
+    setServerResult(null);
     setLoading(true);
-    void lookupOnChainExplorer({ data: { query: q } })
+    void lookupOnChainExplorer({
+      data: { query: q, chainHint: chainOverride || undefined },
+    })
       .then((res) => {
         if (!cancelled) setServerResult(res);
       })
@@ -345,7 +419,7 @@ function StandaloneMultiChainExplorerPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeQuery]);
+  }, [activeQuery, chainOverride]);
 
   const effectiveResult = useMemo<ExplorerLookupResult>(() => {
     if (serverResult && serverResult.ok) return serverResult;
@@ -377,43 +451,75 @@ function StandaloneMultiChainExplorerPage() {
       };
     }
 
-    const compatible = detectAddressCompatibleCoins(q);
-    const matchesLocalAddr = Object.entries(localAddresses).find(
-      ([, addr]) => addr && addr.toLowerCase() === qLower,
-    );
-    const localAddrTxs = localTransactions.filter(
-      (t) =>
-        t.fromAddress?.toLowerCase() === qLower ||
-        t.toAddress?.toLowerCase() === qLower,
-    );
+    const matchesLocalChains = Object.entries(localAddresses)
+      .filter(([, addr]) => addr && addr.toLowerCase() === qLower)
+      .map(([ch]) => ch);
 
-    if (matchesLocalAddr || compatible.length > 0 || localAddrTxs.length > 0) {
-      const chain = matchesLocalAddr?.[0] ?? compatible[0]?.chain ?? "btc";
-      const coinsOnAddr = (compatible.length > 0 ? compatible : COINS.filter((c) => c.chain === chain)).map(
-        (c) => {
-          const bal = matchesLocalAddr
+    const localAddrTxs = localTransactions
+      .filter(
+        (t) =>
+          t.fromAddress?.toLowerCase() === qLower ||
+          t.toAddress?.toLowerCase() === qLower ||
+          (matchesLocalChains.length > 0 &&
+            matchesLocalChains.includes(COIN_BY_ID[t.coinId]?.chain ?? "")),
+      )
+      .sort((a, b) => b.timestamp - a.timestamp);
+
+    const isLikelyUnfoundTxId =
+      matchesLocalChains.length === 0 &&
+      localAddrTxs.length === 0 &&
+      chainOverride !== "near" &&
+      chainOverride !== "sui" &&
+      (/^[a-fA-F0-9]{64}$/.test(q) || /^0x[a-fA-F0-9]{64}$/.test(q));
+    if (isLikelyUnfoundTxId) {
+      return { ok: false, error: "not_found" };
+    }
+
+    const compatible = detectAddressCompatibleCoins(q);
+
+    if (matchesLocalChains.length > 0 || compatible.length > 0 || localAddrTxs.length > 0) {
+      const validHint =
+        chainOverride &&
+        (matchesLocalChains.includes(chainOverride) || compatible.some((c) => c.chain === chainOverride))
+          ? chainOverride
+          : "";
+      const chain = validHint || matchesLocalChains[0] || compatible[0]?.chain || "btc";
+      const sourceCoins =
+        matchesLocalChains.length > 0
+          ? COINS.filter((c) => matchesLocalChains.includes(c.chain))
+          : compatible.length > 0
+            ? compatible
+            : COINS.filter((c) => c.chain === chain);
+      const coinsOnAddr = sourceCoins.map((c) => {
+        const bal =
+          matchesLocalChains.length > 0
             ? (localHoldings.find((h) => h.id === c.id)?.amount ?? 0)
             : 0;
-          const spec = getTokenSpec(c);
-          return {
-            id: c.id,
-            symbol: c.symbol,
-            name: c.name,
-            chain: c.chain,
-            chainName: c.chainName,
-            balance: bal,
-            usdValue: Math.round(bal * c.fallbackPrice * 100) / 100,
-            tokenStandard: spec.badge,
-            contractAddress: spec.contractAddress,
-          };
-        },
-      );
+        const spec = getTokenSpec(c);
+        const px = usdPrice(c.id, markets[c.id]?.price);
+        return {
+          id: c.id,
+          symbol: c.symbol,
+          name: c.name,
+          chain: c.chain,
+          chainName: c.chainName,
+          balance: bal,
+          usdValue: Math.round(bal * px * 100) / 100,
+          tokenStandard: spec.badge,
+          contractAddress: spec.contractAddress,
+        };
+      });
       let rxUsd = 0;
       let txUsd = 0;
       const rxByCoin: Record<string, number> = {};
       const txByCoin: Record<string, number> = {};
       for (const t of localAddrTxs) {
-        if (t.type === "receive" || t.type === "buy") {
+        if (t.status === "failed" || t.status === "pending") continue;
+        const isIn =
+          t.type === "receive" ||
+          t.type === "buy" ||
+          (t.toAddress?.toLowerCase() === qLower && t.fromAddress?.toLowerCase() !== qLower);
+        if (isIn) {
           rxUsd += t.usdValue;
           rxByCoin[t.symbol] = (rxByCoin[t.symbol] ?? 0) + t.amount;
         } else {
@@ -427,7 +533,7 @@ function StandaloneMultiChainExplorerPage() {
         address: q,
         chain,
         chainName: chain.toUpperCase(),
-        isKnownPlatformWallet: Boolean(matchesLocalAddr),
+        isKnownPlatformWallet: matchesLocalChains.length > 0,
         coins: coinsOnAddr,
         transactions: localAddrTxs,
         totalReceivedUsd: rxUsd,
@@ -441,15 +547,18 @@ function StandaloneMultiChainExplorerPage() {
     }
 
     return { ok: false, error: "not_found" };
-  }, [serverResult, activeQuery, localTransactions, localAddresses, localHoldings]);
+  }, [serverResult, activeQuery, chainOverride, localTransactions, localAddresses, localHoldings, markets]);
 
   const activeChain = useMemo(() => {
+    if (chainOverride && CHAIN_THEMES[chainOverride]) {
+      if (!effectiveResult.ok || effectiveResult.mode === "address") return chainOverride;
+    }
     if (effectiveResult.ok) return effectiveResult.chain;
     const compat = detectAddressCompatibleCoins(activeQuery);
     if (compat.length > 0) return compat[0].chain;
     if (activeQuery.startsWith("0x") && activeQuery.length === 66) return "eth";
     return "btc";
-  }, [effectiveResult, activeQuery]);
+  }, [effectiveResult, activeQuery, chainOverride]);
 
   const theme = getChainExplorerTheme(activeChain);
 
@@ -461,22 +570,22 @@ function StandaloneMultiChainExplorerPage() {
         effectiveResult.chain,
         effectiveResult.tx.status,
       );
-      return m.blockNumber ?? 894127;
+      if (m.blockNumber) return m.blockNumber;
     }
     if (effectiveResult.ok && effectiveResult.mode === "address" && effectiveResult.transactions.length > 0) {
       const latest = effectiveResult.transactions[0];
       const m = deriveTxChainMeta(latest.hash || latest.id, latest.timestamp, effectiveResult.chain, latest.status);
-      return m.blockNumber ?? 894127;
+      if (m.blockNumber) return m.blockNumber;
     }
     return activeChain === "btc"
-      ? 894127
+      ? 884_210
       : activeChain === "trc20" || activeChain === "trx"
-        ? 68412940
+        ? 88_790_000
         : activeChain === "eth"
-          ? 21984310
+          ? 21_890_400
           : activeChain === "sol"
-            ? 318940210
-            : 44192830;
+            ? 318_500_900
+            : 46_810_200;
   }, [effectiveResult, activeChain]);
 
   async function copyVal(key: string, val: string) {
@@ -491,12 +600,20 @@ function StandaloneMultiChainExplorerPage() {
     }
   }
 
-  function openQuery(nextQuery: string) {
+  function openQuery(nextQuery: string, nextChainHint?: string) {
     const clean = nextQuery.trim();
     if (!clean) return;
+    const hint = (nextChainHint ?? "").trim().toLowerCase();
     setSearchInput(clean);
     setActiveQuery(clean);
+    setChainOverride(hint);
     setHistoryFilter("all");
+    if (typeof window !== "undefined") {
+      const url = hint
+        ? `/wallet/tx/${encodeURIComponent(clean)}?chain=${encodeURIComponent(hint)}`
+        : `/wallet/tx/${encodeURIComponent(clean)}`;
+      window.history.pushState({}, "", url);
+    }
     void navigate({ to: "/wallet/tx/$hash", params: { hash: clean } });
   }
 
@@ -525,8 +642,8 @@ function StandaloneMultiChainExplorerPage() {
 
             <div className="flex items-center gap-2.5">
               <div
-                className="flex size-9 items-center justify-center rounded-xl border border-white/20 font-mono text-sm font-black text-white shadow-lg"
-                style={{ backgroundColor: theme.accentHex }}
+                className="flex size-9 items-center justify-center rounded-xl border border-white/20 font-mono text-sm font-black shadow-lg"
+                style={{ backgroundColor: theme.accentHex, color: theme.textOnAccent }}
               >
                 {theme.chain.slice(0, 3).toUpperCase()}
               </div>
@@ -565,8 +682,8 @@ function StandaloneMultiChainExplorerPage() {
             </div>
             <button
               type="submit"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3.5 font-display text-xs font-bold text-black shadow-md transition-transform active:scale-95"
-              style={{ backgroundColor: theme.accentHex, color: "#05070b" }}
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3.5 font-display text-xs font-bold shadow-md transition-transform active:scale-95"
+              style={{ backgroundColor: theme.accentHex, color: theme.textOnAccent }}
             >
               {loading ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
               <span>Search</span>
@@ -585,7 +702,7 @@ function StandaloneMultiChainExplorerPage() {
                   <Zap className="size-3" />
                 </div>
                 <p className="mt-0.5 font-mono text-xs font-bold text-white">
-                  #{ (focalBlockNum + 2).toLocaleString() }
+                  #{(focalBlockNum + 2).toLocaleString()}
                 </p>
                 <p className="mt-0.5 truncate font-mono text-[9px] text-zinc-400">
                   Mempool Queue · {theme.feeUnitLabel}
@@ -623,7 +740,7 @@ function StandaloneMultiChainExplorerPage() {
                     {isSelectedBlock ? (
                       <span
                         className="rounded px-1 py-0.2 text-[8px] font-black uppercase"
-                        style={{ backgroundColor: theme.accentHex, color: "#06080e" }}
+                        style={{ backgroundColor: theme.accentHex, color: theme.textOnAccent }}
                       >
                         Included
                       </span>
@@ -645,55 +762,54 @@ function StandaloneMultiChainExplorerPage() {
       </header>
 
       <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 pb-16">
-        {/* Quick Chain / Address Switcher Bar */}
+        {/* All 17 Blockchains Quick Address Switcher Bar */}
         {Object.keys(localAddresses).length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-black/35 p-3 text-[11px]">
             <span className="me-1 font-mono text-[10px] font-bold text-zinc-400 uppercase">
-              Inspect Wallet Chain Address:
+              17 Mainnet Explorers:
             </span>
-            {(["btc", "trc20", "eth", "bnb", "sol", "xrp", "ltc", "doge", "ada", "avax", "pol", "ton"] as const).map(
-              (ch) => {
-                const addr = localAddresses[ch];
-                if (!addr) return null;
-                const isCurrent = activeQuery.toLowerCase() === addr.toLowerCase();
-                const chTheme = getChainExplorerTheme(ch);
-                return (
-                  <button
-                    key={ch}
-                    type="button"
-                    onClick={() => openQuery(addr)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-mono text-[10px] transition-all",
-                      isCurrent
-                        ? "font-bold text-white shadow-md"
-                        : "border-white/10 bg-white/5 text-zinc-300 hover:border-white/30 hover:text-white",
-                    )}
-                    style={
-                      isCurrent
-                        ? {
-                            borderColor: chTheme.accentHex,
-                            backgroundColor: `${chTheme.accentHex}25`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ backgroundColor: chTheme.accentHex }}
-                    />
-                    <span className="font-bold text-white uppercase">
-                      {ch === "trc20" ? "USDT-TRC20" : ch}
-                    </span>
-                    <span className="text-zinc-400">{shortAddress(addr, 4, 4)}</span>
-                  </button>
-                );
-              },
-            )}
+            {ALL_SWITCHER_CHAINS.map((ch) => {
+              const addr = localAddresses[ch];
+              if (!addr) return null;
+              const isCurrent =
+                activeQuery.toLowerCase() === addr.toLowerCase() && activeChain === ch;
+              const chTheme = getChainExplorerTheme(ch);
+              return (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => openQuery(addr, ch)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-mono text-[10px] transition-all",
+                    isCurrent
+                      ? "font-bold text-white shadow-md"
+                      : "border-white/10 bg-white/5 text-zinc-300 hover:border-white/30 hover:text-white",
+                  )}
+                  style={
+                    isCurrent
+                      ? {
+                          borderColor: chTheme.accentHex,
+                          backgroundColor: `${chTheme.accentHex}25`,
+                        }
+                      : undefined
+                  }
+                >
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: chTheme.accentHex }}
+                  />
+                  <span className="font-bold text-white uppercase">
+                    {ch === "trc20" ? "USDT-TRC20" : ch}
+                  </span>
+                  <span className="text-zinc-400">{shortAddress(addr, 4, 4)}</span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
 
         {!effectiveResult.ok ? (
-          <div className="rounded-3xl border border-white/12 bg-[#121622] p-10 text-center text-sm text-zinc-300 shadow-2xl">
+          <div className="rounded-3xl border border-white/12 bg-[#0b111c] p-10 text-center text-sm text-zinc-300 shadow-2xl">
             <FileText className="mx-auto size-10 text-zinc-400" />
             <p className="mt-3 font-display text-lg font-bold text-white">
               {loading ? "Indexing Multi-Chain Blockchain State…" : "On-Chain Record Not Found"}
@@ -716,6 +832,7 @@ function StandaloneMultiChainExplorerPage() {
           <AddressExplorerView
             data={effectiveResult}
             theme={theme}
+            markets={markets}
             copiedKey={copiedKey}
             filter={historyFilter}
             onFilterChange={setHistoryFilter}
@@ -741,21 +858,24 @@ function TxDetailView({
   theme: ChainExplorerTheme;
   copiedKey: string;
   onCopy: (key: string, val: string) => Promise<void>;
-  onSelectQuery: (q: string) => void;
+  onSelectQuery: (q: string, chainHint?: string) => void;
 }) {
   const coin = COIN_BY_ID[tx.coinId] ?? getCoin(tx.symbol) ?? COINS[0];
   const spec = getTokenSpec(coin);
   const chain = coin.chain;
   const feeSymbol = tx.feeSymbol || getFeeCoin(coin).symbol;
   const meta = deriveTxChainMeta(tx.hash || tx.id, tx.timestamp, chain, tx.status);
-  const blockHash = deriveBlockHash(tx.hash || tx.id, meta.blockNumber);
+  const blockHash = deriveBlockHash(tx.hash || tx.id, meta.blockNumber, chain);
   const contractAddress = tx.contractAddress || spec.contractAddress;
   const producer = theme.producers[Math.abs(meta.blockNumber ?? 1) % theme.producers.length];
+
+  const isPending = tx.status === "pending";
+  const isFailed = tx.status === "failed";
 
   return (
     <div className="space-y-5">
       {/* Main Transaction Telemetry Card */}
-      <div className="space-y-5 rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-2xl">
+      <div className="space-y-5 rounded-3xl border border-white/12 bg-[#0b111c]/95 p-5 text-white shadow-2xl">
         {/* Chain Header Banner */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex items-start gap-3.5">
@@ -796,41 +916,47 @@ function TxDetailView({
             <span
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold",
-                tx.status === "pending"
+                isPending
                   ? "border border-amber-400/40 bg-amber-500/15 text-amber-300"
-                  : tx.status === "failed"
+                  : isFailed
                     ? "border border-rose-400/40 bg-rose-500/15 text-rose-300"
                     : "border border-emerald-400/40 bg-emerald-500/15 text-emerald-300",
               )}
             >
-              <CheckCircle2 className="size-4" />
+              {isPending ? (
+                <Clock className="size-4 animate-pulse" />
+              ) : isFailed ? (
+                <XCircle className="size-4" />
+              ) : (
+                <CheckCircle2 className="size-4" />
+              )}
               <span>
-                {tx.status === "pending"
+                {isPending
                   ? "Pending Mempool Inclusion"
-                  : tx.status === "failed"
+                  : isFailed
                     ? "Reverted / Cancelled"
                     : "Confirmed & Finalized"}
               </span>
             </span>
             <span className="font-mono text-[11px] font-semibold" style={{ color: theme.accentHex }}>
-              {meta.confirmations.toLocaleString()} Block Confirmations
+              {isFailed ? "0 Confirmations (Cancelled)" : `${meta.confirmations.toLocaleString()} Block Confirmations`}
             </span>
           </div>
         </div>
 
         {/* 6-Card Chain Telemetry Strip */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Block Height</p>
             <p className="mt-1 font-mono text-base font-bold" style={{ color: theme.accentHex }}>
               {meta.blockNumber ? `#${meta.blockNumber.toLocaleString()}` : "Mempool Queue"}
             </p>
             <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
-              {theme.producerLabel}: <span className="text-zinc-200">{producer}</span>
+              {theme.producerLabel}: <span className="text-zinc-200">{isPending ? "Awaiting Miner" : producer}</span>
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Timestamp (UTC)</p>
             <p className="mt-1 font-mono text-xs font-bold text-white">
               {new Date(tx.timestamp).toLocaleString()}
@@ -840,7 +966,7 @@ function TxDetailView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Network Fee Paid</p>
             <p className="mt-1 font-mono text-sm font-bold text-white">
               {formatAmount(tx.fee, 8)} {feeSymbol}
@@ -850,7 +976,7 @@ function TxDetailView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Execution Method</p>
             <p className="mt-1 truncate font-mono text-xs font-bold text-sky-300">
               {tx.txMethod || spec.txMethod}
@@ -860,7 +986,7 @@ function TxDetailView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">
               {theme.architecture === "utxo"
                 ? "Virtual Size & Weight"
@@ -870,27 +996,38 @@ function TxDetailView({
             </p>
             <p className="mt-1 font-mono text-xs font-bold text-white">
               {theme.architecture === "utxo"
-                ? `${meta.vsize} vB · ${meta.weight} WU`
+                ? `${meta.vsize ?? 141} vB · ${meta.weight ?? 564} WU`
                 : theme.architecture === "tron"
-                  ? `${meta.energy.toLocaleString()} Energy · ${meta.bandwidth} BW`
-                  : `${meta.gasUsed.toLocaleString()} / ${meta.gasLimit.toLocaleString()} Gas`}
+                  ? `${(meta.energy ?? 64285).toLocaleString()} Energy · ${meta.bandwidth ?? 345} BW`
+                  : `${(meta.gasUsed ?? 21000).toLocaleString()} / ${(meta.gasLimit ?? 65000).toLocaleString()} Gas`}
             </p>
             <p className="mt-0.5 font-mono text-[10px] text-zinc-400">{spec.avgBlockTime} target block time</p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Consensus Finality</p>
-            <p className="mt-1 font-mono text-xs font-bold text-emerald-400">
-              {theme.architecture === "tron"
-                ? `Confirmed by ${meta.confirmedSRs}/27 SRs`
-                : "100% Irreversible Finality"}
+            <p
+              className={cn(
+                "mt-1 font-mono text-xs font-bold",
+                isPending ? "text-amber-300" : isFailed ? "text-rose-300" : "text-emerald-400",
+              )}
+            >
+              {isPending
+                ? "In Mempool (Unconfirmed)"
+                : isFailed
+                  ? "Cancelled / Reverted"
+                  : theme.architecture === "tron"
+                    ? `Confirmed by ${meta.confirmedSRs}/27 SRs`
+                    : "100% Irreversible Finality"}
             </p>
-            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">State Root Verified</p>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+              {isPending ? "Propagating to Validators" : isFailed ? "State Rolled Back" : "State Root Verified"}
+            </p>
           </div>
         </div>
 
         {/* Core Cryptographic Fields */}
-        <dl className="divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0b0e17] px-4 text-xs">
+        <dl className="divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#06090e] px-4 text-xs">
           <div className="flex flex-col justify-between gap-1.5 py-3.5 sm:flex-row sm:items-start sm:gap-4">
             <dt className="shrink-0 font-medium text-zinc-400">Transaction Hash (TxID)</dt>
             <dd className="flex items-center gap-2 font-mono break-all text-white sm:text-right">
@@ -910,18 +1047,20 @@ function TxDetailView({
             <dt className="shrink-0 font-medium text-zinc-400">Block Header Hash</dt>
             <dd className="flex items-center gap-2 font-mono break-all text-zinc-300 sm:text-right">
               <span>{blockHash}</span>
-              <button
-                type="button"
-                onClick={() => void onCopy("blockHash", blockHash)}
-                className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
-                title="Copy Block Hash"
-              >
-                {copiedKey === "blockHash" ? (
-                  <Check className="size-3.5 text-emerald-400" />
-                ) : (
-                  <Copy className="size-3.5" />
-                )}
-              </button>
+              {meta.blockNumber ? (
+                <button
+                  type="button"
+                  onClick={() => void onCopy("blockHash", blockHash)}
+                  className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:text-white"
+                  title="Copy Block Hash"
+                >
+                  {copiedKey === "blockHash" ? (
+                    <Check className="size-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                </button>
+              ) : null}
             </dd>
           </div>
 
@@ -931,7 +1070,7 @@ function TxDetailView({
               <dd className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(tx.fromAddress!)}
+                  onClick={() => onSelectQuery(tx.fromAddress!, chain)}
                   className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-white"
                   title="Click to inspect full historical ledger of this wallet address"
                 >
@@ -946,9 +1085,9 @@ function TxDetailView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(tx.fromAddress!)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold text-black transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: theme.accentHex }}
+                  onClick={() => onSelectQuery(tx.fromAddress!, chain)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: theme.accentHex, color: theme.textOnAccent }}
                 >
                   <Wallet className="size-3" />
                   <span>Inspect Address History →</span>
@@ -963,7 +1102,7 @@ function TxDetailView({
               <dd className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(tx.toAddress!)}
+                  onClick={() => onSelectQuery(tx.toAddress!, chain)}
                   className="font-mono text-xs break-all text-sky-300 underline decoration-sky-500/40 underline-offset-4 hover:text-white"
                   title="Click to inspect full historical ledger of this wallet address"
                 >
@@ -978,9 +1117,9 @@ function TxDetailView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(tx.toAddress!)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold text-black transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: theme.accentHex }}
+                  onClick={() => onSelectQuery(tx.toAddress!, chain)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: theme.accentHex, color: theme.textOnAccent }}
                 >
                   <Wallet className="size-3" />
                   <span>Inspect Address History →</span>
@@ -1026,7 +1165,7 @@ function TxDetailView({
 
         {/* Chain-Specific Technical Factors & UTXO / Contract State Breakdown */}
         <div
-          className="rounded-2xl border bg-[#0b0e17] p-4"
+          className="rounded-2xl border bg-[#06090e] p-4"
           style={{ borderColor: `${theme.accentHex}40` }}
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1053,7 +1192,7 @@ function TxDetailView({
           {theme.architecture === "utxo" ? (
             <div className="space-y-3 text-xs">
               <div className="grid gap-3 md:grid-cols-2">
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-3.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-3.5">
                   <div className="flex items-center justify-between">
                     <p className="font-mono text-[10px] font-bold text-amber-300 uppercase">
                       Consumed UTXO Input (vin #0)
@@ -1064,7 +1203,7 @@ function TxDetailView({
                   </div>
                   <button
                     type="button"
-                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
+                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress, chain)}
                     className="mt-1.5 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
                   >
                     {tx.fromAddress || "Input UTXO"}
@@ -1074,18 +1213,27 @@ function TxDetailView({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-3.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-3.5">
                   <div className="flex items-center justify-between">
                     <p className="font-mono text-[10px] font-bold text-emerald-300 uppercase">
-                      Created UTXO Output (vout #0 · Spendable)
+                      Created UTXO Output (vout #0 · {isPending ? "Pending" : isFailed ? "Voided" : "Spendable"})
                     </p>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
-                      UNSPENT
+                    <span
+                      className={cn(
+                        "rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase",
+                        isPending
+                          ? "bg-amber-500/20 text-amber-300"
+                          : isFailed
+                            ? "bg-rose-500/20 text-rose-300"
+                            : "bg-emerald-500/15 text-emerald-300",
+                      )}
+                    >
+                      {isPending ? "MEMPOOL" : isFailed ? "CANCELLED" : "UNSPENT"}
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
+                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress, chain)}
                     className="mt-1.5 block font-mono text-[11px] break-all text-left text-sky-300 hover:underline"
                   >
                     {tx.toAddress || "Recipient Output Script"}
@@ -1099,23 +1247,30 @@ function TxDetailView({
           ) : theme.architecture === "tron" ? (
             <div className="space-y-3 text-xs">
               <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-2.5">
                   <span className="text-[10px] text-zinc-400">Bandwidth Consumed</span>
                   <p className="mt-0.5 font-mono font-semibold text-white">{meta.bandwidth} Bandwidth Points</p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-2.5">
                   <span className="text-[10px] text-zinc-400">TVM Energy Usage</span>
                   <p className="mt-0.5 font-mono font-semibold text-emerald-300">
                     {chain === "trc20" ? `${meta.energy.toLocaleString()} Energy` : "0 Energy (Native TRX)"}
                   </p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-2.5">
                   <span className="text-[10px] text-zinc-400">TVM Contract Result</span>
-                  <p className="mt-0.5 font-mono font-semibold text-emerald-400">SUCCESS · RET = 1</p>
+                  <p
+                    className={cn(
+                      "mt-0.5 font-mono font-semibold",
+                      isPending ? "text-amber-300" : isFailed ? "text-rose-300" : "text-emerald-400",
+                    )}
+                  >
+                    {isPending ? "PENDING · IN QUEUE" : isFailed ? "REVERTED · RET = 0" : "SUCCESS · RET = 1"}
+                  </p>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/8 bg-[#121724] p-3 font-mono text-[11px]">
+              <div className="rounded-xl border border-white/8 bg-[#101726] p-3 font-mono text-[11px]">
                 <p className="text-[10px] font-bold text-zinc-400 uppercase">
                   {chain === "trc20"
                     ? "TRC-20 Transfer(address indexed _from, address indexed _to, uint256 _value)"
@@ -1125,7 +1280,7 @@ function TxDetailView({
                   <span className="text-zinc-400">From</span>
                   <button
                     type="button"
-                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
+                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress, chain)}
                     className="text-sky-300 hover:underline"
                   >
                     {shortAddress(tx.fromAddress || "", 10, 8)}
@@ -1134,7 +1289,7 @@ function TxDetailView({
                   <span className="text-zinc-400">To</span>
                   <button
                     type="button"
-                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
+                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress, chain)}
                     className="text-sky-300 hover:underline"
                   >
                     {shortAddress(tx.toAddress || "", 10, 8)}
@@ -1148,21 +1303,28 @@ function TxDetailView({
           ) : (
             <div className="space-y-3 text-xs">
               <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-2.5">
                   <span className="text-[10px] text-zinc-400">Gas / Fee Model</span>
                   <p className="mt-0.5 font-mono font-semibold text-white">{spec.gasModel}</p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-2.5">
                   <span className="text-[10px] text-zinc-400">Decoded Method</span>
                   <p className="mt-0.5 truncate font-mono font-semibold text-sky-300">{tx.txMethod || spec.txMethod}</p>
                 </div>
-                <div className="rounded-xl border border-white/8 bg-[#121724] p-2.5">
+                <div className="rounded-xl border border-white/8 bg-[#101726] p-2.5">
                   <span className="text-[10px] text-zinc-400">Execution Status</span>
-                  <p className="mt-0.5 font-mono font-semibold text-emerald-400">0x1 (Confirmed)</p>
+                  <p
+                    className={cn(
+                      "mt-0.5 font-mono font-semibold",
+                      isPending ? "text-amber-300" : isFailed ? "text-rose-300" : "text-emerald-400",
+                    )}
+                  >
+                    {isPending ? "Pending Inclusion" : isFailed ? "0x0 (Reverted)" : "0x1 (Confirmed)"}
+                  </p>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/8 bg-[#121724] p-3 font-mono text-[11px]">
+              <div className="rounded-xl border border-white/8 bg-[#101726] p-3 font-mono text-[11px]">
                 <p className="text-[10px] font-bold text-zinc-400 uppercase">
                   On-Chain State Transition Log
                 </p>
@@ -1170,7 +1332,7 @@ function TxDetailView({
                   <span className="text-zinc-400">Sender</span>
                   <button
                     type="button"
-                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress)}
+                    onClick={() => tx.fromAddress && onSelectQuery(tx.fromAddress, chain)}
                     className="text-sky-300 hover:underline"
                   >
                     {shortAddress(tx.fromAddress || "", 10, 8)}
@@ -1179,7 +1341,7 @@ function TxDetailView({
                   <span className="text-zinc-400">Recipient</span>
                   <button
                     type="button"
-                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress)}
+                    onClick={() => tx.toAddress && onSelectQuery(tx.toAddress, chain)}
                     className="text-sky-300 hover:underline"
                   >
                     {shortAddress(tx.toAddress || "", 10, 8)}
@@ -1196,7 +1358,7 @@ function TxDetailView({
 
       {/* Involved Wallet Address Historical Activity Ledger */}
       {relatedTransactions.length > 0 ? (
-        <div className="rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-xl">
+        <div className="rounded-3xl border border-white/12 bg-[#0b111c]/95 p-5 text-white shadow-xl">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-bold text-white">
@@ -1212,6 +1374,7 @@ function TxDetailView({
             transactions={relatedTransactions}
             activeTxHash={tx.hash}
             accentHex={theme.accentHex}
+            textOnAccent={theme.textOnAccent}
             onSelectQuery={onSelectQuery}
           />
         </div>
@@ -1223,6 +1386,7 @@ function TxDetailView({
 function AddressExplorerView({
   data,
   theme,
+  markets,
   copiedKey,
   filter,
   onFilterChange,
@@ -1231,28 +1395,50 @@ function AddressExplorerView({
 }: {
   data: Extract<ExplorerLookupResult, { ok: true; mode: "address" }>;
   theme: ChainExplorerTheme;
+  markets: ReturnType<typeof useMarketMap>;
   copiedKey: string;
   filter: "all" | "in" | "out" | "swap";
   onFilterChange: (next: "all" | "in" | "out" | "swap") => void;
   onCopy: (key: string, val: string) => Promise<void>;
-  onSelectQuery: (q: string) => void;
+  onSelectQuery: (q: string, chainHint?: string) => void;
 }) {
-  const totalLiveUsd = data.coins.reduce((sum, c) => sum + c.usdValue, 0);
+  const coinsWithLiveUsd = useMemo(
+    () =>
+      data.coins.map((c) => {
+        const livePx = usdPrice(c.id, markets[c.id]?.price);
+        return {
+          ...c,
+          usdValue: Math.round(c.balance * livePx * 100) / 100,
+        };
+      }),
+    [data.coins, markets],
+  );
+
+  const totalLiveUsd = coinsWithLiveUsd.reduce((sum, c) => sum + c.usdValue, 0);
+  const addrLower = data.address.toLowerCase();
+
+  const isTxInbound = (t: Transaction) =>
+    t.type === "receive" ||
+    t.type === "buy" ||
+    (Boolean(t.toAddress) &&
+      t.toAddress!.toLowerCase() === addrLower &&
+      t.fromAddress?.toLowerCase() !== addrLower);
 
   const filteredTxs = useMemo(() => {
     return data.transactions.filter((t) => {
-      if (filter === "in") return t.type === "receive" || t.type === "buy";
-      if (filter === "out") return t.type === "send";
       if (filter === "swap") return t.type === "swap";
+      if (filter === "in") return t.type !== "swap" && isTxInbound(t);
+      if (filter === "out") return t.type !== "swap" && !isTxInbound(t);
       return true;
     });
-  }, [data.transactions, filter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.transactions, filter, addrLower]);
 
   return (
     <div className="space-y-5">
       {/* Address Header & Live Balance Summary */}
       <div
-        className="rounded-3xl border bg-[#111521]/95 p-5 text-white shadow-2xl"
+        className="rounded-3xl border bg-[#0b111c]/95 p-5 text-white shadow-2xl"
         style={{ borderColor: `${theme.accentHex}45` }}
       >
         <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
@@ -1270,7 +1456,7 @@ function AddressExplorerView({
                 <span>{theme.networkTitle}</span>
               </span>
               <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                {data.isKnownPlatformWallet ? "Verified On-Chain Wallet" : "External / Counterparty Address"}
+                {data.isKnownPlatformWallet ? "Verified Hardware Vault Address" : "External / Counterparty Address"}
               </span>
             </div>
 
@@ -1278,7 +1464,7 @@ function AddressExplorerView({
               {theme.explorerName} · Address Ledger
             </h1>
 
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#0b0e17] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#06090e] px-3.5 py-2.5">
               <span className="font-mono text-xs break-all" style={{ color: theme.accentHex }}>
                 {data.address}
               </span>
@@ -1317,24 +1503,24 @@ function AddressExplorerView({
           <div className="flex shrink-0 flex-col items-center rounded-2xl border border-white/15 bg-white p-2.5 shadow-lg">
             <AddressQr value={data.address} size={108} />
             <span className="mt-1 font-mono text-[9px] font-bold text-slate-900 uppercase">
-              {data.chain.toUpperCase()} QR
+              {theme.chain.toUpperCase()} QR
             </span>
           </div>
         </div>
 
         {/* All-Time Telemetry Summary Cards */}
         <div className="mt-5 grid gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-white/10 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/10 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Current On-Chain Balance</p>
             <p className="mt-1 font-mono text-base font-bold" style={{ color: theme.accentHex }}>
               {formatUsdFull(totalLiveUsd)}
             </p>
             <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
-              Across {data.coins.length} {data.coins.length === 1 ? "asset" : "assets"} on this address
+              Across {coinsWithLiveUsd.length} {coinsWithLiveUsd.length === 1 ? "asset" : "assets"} on this address
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Received (All-Time)</p>
             <p className="mt-1 font-mono text-base font-bold text-emerald-400">
               +{formatUsdFull(data.totalReceivedUsd)}
@@ -1346,7 +1532,7 @@ function AddressExplorerView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Sent (All-Time)</p>
             <p className="mt-1 font-mono text-base font-bold text-amber-300">
               -{formatUsdFull(data.totalSentUsd)}
@@ -1358,7 +1544,7 @@ function AddressExplorerView({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-3.5">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-3.5">
             <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Transactions</p>
             <p className="mt-1 font-mono text-base font-bold text-white">{data.txCount}</p>
             <p className="mt-0.5 font-mono text-[10px] text-sky-300">Full History (Inception → Today)</p>
@@ -1374,10 +1560,10 @@ function AddressExplorerView({
             </span>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {data.coins.map((c) => (
+            {coinsWithLiveUsd.map((c) => (
               <div
                 key={c.id}
-                className="flex items-center justify-between rounded-2xl border border-white/8 bg-[#0b0e17] px-3.5 py-2.5 text-xs"
+                className="flex items-center justify-between rounded-2xl border border-white/8 bg-[#06090e] px-3.5 py-2.5 text-xs"
               >
                 <div className="flex items-center gap-2.5">
                   <CoinIcon id={c.id} symbol={c.symbol} size={28} />
@@ -1404,7 +1590,7 @@ function AddressExplorerView({
       </div>
 
       {/* Complete Historical Transactions List (From Beginning Until Today) */}
-      <div className="rounded-3xl border border-white/12 bg-[#111521]/95 p-5 text-white shadow-xl">
+      <div className="rounded-3xl border border-white/12 bg-[#0b111c]/95 p-5 text-white shadow-xl">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-white">
@@ -1421,11 +1607,11 @@ function AddressExplorerView({
                 { id: "all", label: `All (${data.transactions.length})` },
                 {
                   id: "in",
-                  label: `Inbound (${data.transactions.filter((t) => t.type === "receive" || t.type === "buy").length})`,
+                  label: `Inbound (${data.transactions.filter((t) => t.type !== "swap" && isTxInbound(t)).length})`,
                 },
                 {
                   id: "out",
-                  label: `Outbound (${data.transactions.filter((t) => t.type === "send").length})`,
+                  label: `Outbound (${data.transactions.filter((t) => t.type !== "swap" && !isTxInbound(t)).length})`,
                 },
                 {
                   id: "swap",
@@ -1440,10 +1626,14 @@ function AddressExplorerView({
                 className={cn(
                   "rounded-xl px-3 py-1.5 font-mono text-[11px] font-bold transition-all",
                   filter === tab.id
-                    ? "text-black shadow-md"
-                    : "border border-white/10 bg-[#0b0e17] text-zinc-300 hover:text-white",
+                    ? "shadow-md"
+                    : "border border-white/10 bg-[#06090e] text-zinc-300 hover:text-white",
                 )}
-                style={filter === tab.id ? { backgroundColor: theme.accentHex } : undefined}
+                style={
+                  filter === tab.id
+                    ? { backgroundColor: theme.accentHex, color: theme.textOnAccent }
+                    : undefined
+                }
               >
                 {tab.label}
               </button>
@@ -1452,7 +1642,7 @@ function AddressExplorerView({
         </div>
 
         {filteredTxs.length === 0 ? (
-          <div className="rounded-2xl border border-white/8 bg-[#0b0e17] p-8 text-center text-xs text-zinc-400">
+          <div className="rounded-2xl border border-white/8 bg-[#06090e] p-8 text-center text-xs text-zinc-400">
             No transactions match the selected filter for this address.
           </div>
         ) : (
@@ -1460,6 +1650,7 @@ function AddressExplorerView({
             transactions={filteredTxs}
             inspectedAddress={data.address}
             accentHex={theme.accentHex}
+            textOnAccent={theme.textOnAccent}
             onSelectQuery={onSelectQuery}
           />
         )}
@@ -1473,13 +1664,15 @@ function TransactionHistoryTable({
   activeTxHash,
   inspectedAddress,
   accentHex,
+  textOnAccent,
   onSelectQuery,
 }: {
   transactions: Transaction[];
   activeTxHash?: string;
   inspectedAddress?: string;
   accentHex: string;
-  onSelectQuery: (q: string) => void;
+  textOnAccent: "#05070b" | "#ffffff";
+  onSelectQuery: (q: string, chainHint?: string) => void;
 }) {
   return (
     <div className="space-y-2.5">
@@ -1507,7 +1700,7 @@ function TransactionHistoryTable({
               "rounded-2xl border p-3.5 transition-all",
               isCurrent
                 ? "bg-white/10"
-                : "border-white/8 bg-[#0b0e17] hover:border-white/20",
+                : "border-white/8 bg-[#06090e] hover:border-white/20",
             )}
             style={isCurrent ? { borderColor: accentHex } : undefined}
           >
@@ -1535,7 +1728,7 @@ function TransactionHistoryTable({
 
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(item.hash || item.id)}
+                  onClick={() => onSelectQuery(item.hash || item.id, coin.chain)}
                   className="font-mono text-xs font-bold hover:underline"
                   style={{ color: accentHex }}
                   title="Open full transaction receipt"
@@ -1545,8 +1738,8 @@ function TransactionHistoryTable({
 
                 {isCurrent ? (
                   <span
-                    className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-black text-black uppercase"
-                    style={{ backgroundColor: accentHex }}
+                    className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-black uppercase"
+                    style={{ backgroundColor: accentHex, color: textOnAccent }}
                   >
                     Viewing Now
                   </span>
@@ -1556,7 +1749,11 @@ function TransactionHistoryTable({
                   <span className="rounded bg-white/6 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
                     Block #{meta.blockNumber.toLocaleString()}
                   </span>
-                ) : null}
+                ) : (
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                    Mempool Pending
+                  </span>
+                )}
               </div>
 
               <div className="text-right font-mono">
@@ -1581,7 +1778,7 @@ function TransactionHistoryTable({
                     <span>From:</span>
                     <button
                       type="button"
-                      onClick={() => onSelectQuery(item.fromAddress!)}
+                      onClick={() => onSelectQuery(item.fromAddress!, coin.chain)}
                       className="text-zinc-200 underline decoration-white/25 underline-offset-2 hover:text-white"
                     >
                       {shortAddress(item.fromAddress, 8, 6)}
@@ -1594,7 +1791,7 @@ function TransactionHistoryTable({
                     <span>To:</span>
                     <button
                       type="button"
-                      onClick={() => onSelectQuery(item.toAddress!)}
+                      onClick={() => onSelectQuery(item.toAddress!, coin.chain)}
                       className="text-zinc-200 underline decoration-white/25 underline-offset-2 hover:text-white"
                     >
                       {shortAddress(item.toAddress, 8, 6)}
@@ -1610,7 +1807,7 @@ function TransactionHistoryTable({
                 <span>{new Date(item.timestamp).toLocaleString()}</span>
                 <button
                   type="button"
-                  onClick={() => onSelectQuery(item.hash || item.id)}
+                  onClick={() => onSelectQuery(item.hash || item.id, coin.chain)}
                   className="rounded-lg border border-white/10 bg-white/6 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/15"
                 >
                   Inspect Tx →

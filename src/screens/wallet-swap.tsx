@@ -10,10 +10,10 @@ import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
 import { saveCloudNow } from "@/lib/cloud-sync";
-import { COIN_BY_ID, COINS, getTokenSpec, planSmartSend, swapFeeRate, usdPrice } from "@/lib/coins";
+import { COIN_BY_ID, COINS, getFeeCoin, getTokenSpec, planSmartSend, swapFeeRate, usdPrice } from "@/lib/coins";
 import { formatAmount, formatDuration, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { showLocalWalletNotification } from "@/lib/send-pipeline";
+import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { ETH_BTC_SWAP_MS, holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { track } from "@/lib/live";
@@ -30,12 +30,22 @@ export function WalletSwapScreen() {
 
   const [fromId, setFromId] = useState(() => {
     if (typeof window === "undefined") return "tether";
-    const c = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
+    const c =
+      (new URLSearchParams(window.location.search).get("coin") ||
+        sessionStorage.getItem("feitian-selected-coin") ||
+        "")
+        .trim()
+        .toLowerCase();
     return c && COIN_BY_ID[c] ? c : "tether";
   });
   const [toId, setToId] = useState(() => {
     if (typeof window === "undefined") return "bitcoin";
-    const c = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
+    const c =
+      (new URLSearchParams(window.location.search).get("coin") ||
+        sessionStorage.getItem("feitian-selected-coin") ||
+        "")
+        .trim()
+        .toLowerCase();
     return c === "bitcoin" ? "tether" : "bitcoin";
   });
   const [amount, setAmount] = useState("");
@@ -64,9 +74,16 @@ export function WalletSwapScreen() {
   const usd = pay * fromPx;
   const receive = toPx > 0 ? (usd * (1 - feeRate)) / toPx : 0;
   const rate = fromPx && toPx ? fromPx / toPx : 0;
+  const livePrices = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const c of COINS) {
+      out[c.id] = usdPrice(c.id, markets[c.id]?.price);
+    }
+    return out;
+  }, [markets]);
   const gasPlan = useMemo(
-    () => planSmartSend(holdings, fromId, pay > 0 ? pay : 1, { feeMode: "auto" }),
-    [holdings, fromId, pay],
+    () => planSmartSend(holdings, fromId, pay > 0 ? pay : 1, { feeMode: "auto", prices: livePrices }),
+    [holdings, fromId, pay, livePrices],
   );
 
   useEffect(() => {
@@ -86,7 +103,7 @@ export function WalletSwapScreen() {
         actionTitle: `Approve ${from.symbol} for Swap Router`,
         asset: `${from.symbol} (${fromSpec?.badge ?? from.chainName})`,
         amount: `Unlimited / Exact Swap Allowance`,
-        fee: gasPlan.ok ? `${formatAmount(gasPlan.fee, 6)} ${gasPlan.feeSymbol}` : `${from.fee} ${from.symbol}`,
+        fee: gasPlan.ok ? `${formatAmount(gasPlan.fee, 6)} ${gasPlan.feeSymbol}` : `${from.fee} ${getFeeCoin(from).symbol}`,
       });
       if (!ok) return;
       const key = `${accountEmail}:${fromId}`;
@@ -157,7 +174,7 @@ export function WalletSwapScreen() {
       fee: `${formatAmount(fee)} ${from?.symbol ?? ""}`,
     });
     if (!ok) return;
-    const res = swap({ fromId, toId, fromAmount: pay, toAmount: receive, usdValue: usd });
+    const res = swap({ fromId, toId, fromAmount: pay, toAmount: receive, usdValue: usd, prices: livePrices });
     if (!res.ok) {
       track("action", "Swap failed: not enough balance");
       setError(copy.wallet.insufficient);
@@ -178,10 +195,22 @@ export function WalletSwapScreen() {
     saveCloudNow();
     const swapTitle = `Swapped ${formatAmount(pay)} ${from?.symbol ?? ""} → ${formatAmount(receive, 6)} ${to?.symbol ?? ""}`;
     toast.success(swapTitle, { description: formatUsdFull(usd) });
+    useBroadcastBanner.getState().trigger(
+      {
+        coinId: toId,
+        symbol: to?.symbol ?? "",
+        amount: receive,
+        hash: res.tx.hash,
+        direction: "received",
+        title: swapTitle,
+        body: `${formatUsdFull(usd)} · ${res.tx.network ?? ""}`,
+      },
+      7000,
+    );
     showLocalWalletNotification({
       title: swapTitle,
       body: `${formatUsdFull(usd)} · ${res.tx.network ?? ""}`,
-      tag: `feitian-swap-${res.tx.hash}`,
+      tag: `wallet-swap-${res.tx.hash}`,
       url: "/wallet/activity",
     });
     if (res.tx.status === "pending") {
@@ -291,7 +320,7 @@ export function WalletSwapScreen() {
                 <dd className="tabular text-foreground">
                   {gasPlan.ok
                     ? `${formatAmount(gasPlan.fee, 6)} ${gasPlan.feeSymbol} (${gasPlan.feeMethod === "tronify" ? "Tronify" : gasPlan.sameCoinFee && fromSpec?.isContractToken ? "FlexGas" : "Native"})`
-                    : `${formatAmount(from?.fee ?? 0, 6)} ${from?.symbol ?? ""}`}
+                    : `${formatAmount(from?.fee ?? 0, 6)} ${from ? getFeeCoin(from).symbol : ""}`}
                 </dd>
               </div>
               <div className="flex justify-between text-muted">

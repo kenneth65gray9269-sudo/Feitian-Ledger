@@ -425,7 +425,7 @@ export function SwapMarkets({ onSwap }: { onSwap: () => void }) {
         <button
           type="button"
           onClick={onSwap}
-          className="mx-auto block h-12 w-full max-w-md rounded-full bg-[#5b4dff] text-sm font-semibold text-white"
+          className="mx-auto block h-12 w-full max-w-md rounded-full bg-[#05d18c] text-sm font-bold text-[#04110b] shadow-[0_8px_24px_rgba(5,209,140,0.3)] hover:bg-[#19e39e]"
         >
           Swap
         </button>

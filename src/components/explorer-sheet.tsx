@@ -33,7 +33,7 @@ import {
 } from "@/lib/addresses";
 import { COIN_BY_ID, COINS, TOKEN_EXTRA, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
 import { getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
-import { deriveTxChainMeta, getExplorer } from "@/lib/explorer";
+import { deriveTxChainMeta } from "@/lib/explorer";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { lookupOnChainExplorer } from "@/lib/transfer";
@@ -353,6 +353,156 @@ function buildChainTelemetry(
     };
   }
 
+  if (chain === "ton") {
+    return {
+      brandTitle: "Tonviewer",
+      badgeText: "TON Mainnet · Catchain Sharded",
+      confirmLabel: "Masterchain Finalized",
+      txIdLabel: "Transaction Hash (Hex)",
+      blockLabel: "Masterchain Seqno",
+      blockSub: `${meta.confirmations} Sharded Confirmations`,
+      feePrimary: `${formatAmount(feeCoinAmt, 6)} TON`,
+      feeRateTitle: "Fwd & Storage Fee",
+      feeRatePrimary: "0.0055 TON",
+      feeRateBadge: "Workchain 0",
+      sizeTitle: "Cell Gas Used",
+      sizePrimary: `${(meta.gasUsed || 3200).toLocaleString()} gas`,
+      sizeSub: "TVM Cell Execution",
+      features: ["TVM v4r2", "Catchain BFT"],
+      isUtxoModel: false,
+      utxoScriptType: "",
+      utxoNote: "",
+      protocolSectionTitle: "TON Workchain Message & TVM Execution",
+      protocolRows: [
+        { label: "Workchain", value: "0 (Basechain · Wallet v4r2)", mono: true },
+        { label: "Action Phase", value: "Success (Exit Code 0)", accent: true },
+        { label: "Total Fees", value: `${formatAmount(feeCoinAmt, 6)} TON (Fwd + Computation)` },
+      ],
+      versionLabel: "Seqno / Logical Time",
+      versionValue: `Block #${blockNum.toLocaleString()} · LT ${meta.nonce}000001`,
+    };
+  }
+
+  if (chain === "dot") {
+    return {
+      brandTitle: "Subscan",
+      badgeText: "Polkadot Relay Chain · NPoS",
+      confirmLabel: "GRANDPA Finalized",
+      txIdLabel: "Extrinsic Hash",
+      blockLabel: "Relay Block",
+      blockSub: `Finalized (${meta.confirmations} blocks)`,
+      feePrimary: `${formatAmount(feeCoinAmt, 6)} DOT`,
+      feeRateTitle: "Extrinsic Module",
+      feeRatePrimary: "Balances::transfer_keep_alive",
+      feeRateBadge: "Signed Extrinsic",
+      sizeTitle: "Weight",
+      sizePrimary: "149,328,000",
+      sizeSub: "ref_time / proof_size",
+      features: ["BABE + GRANDPA", "SS58 Format"],
+      isUtxoModel: false,
+      utxoScriptType: "",
+      utxoNote: "",
+      protocolSectionTitle: "Polkadot Substrate Extrinsic Telemetry",
+      protocolRows: [
+        { label: "Call Module", value: "Balances :: transfer_keep_alive", mono: true, accent: true },
+        { label: "Result", value: "ExtrinsicSuccess", accent: true },
+        { label: "Nonce", value: `Account Nonce #${meta.nonce}`, mono: true },
+      ],
+      versionLabel: "Spec Version / Nonce",
+      versionValue: `Runtime v1003000 · Nonce ${meta.nonce}`,
+    };
+  }
+
+  if (chain === "near") {
+    return {
+      brandTitle: "NearBlocks",
+      badgeText: "NEAR Mainnet · Nightshade",
+      confirmLabel: "Doomslug Finalized",
+      txIdLabel: "Transaction Hash",
+      blockLabel: "Block Height",
+      blockSub: `${meta.confirmations} Chunks Confirmed`,
+      feePrimary: `${formatAmount(feeCoinAmt, 6)} NEAR`,
+      feeRateTitle: "Gas Burned",
+      feeRatePrimary: "0.42 Tgas",
+      feeRateBadge: "100 Mgas/s",
+      sizeTitle: "Tokens Burnt",
+      sizePrimary: `${formatAmount(feeCoinAmt, 6)} NEAR`,
+      sizeSub: "1 Receipt Executed",
+      features: ["Nightshade Sharding", "Ed25519"],
+      isUtxoModel: false,
+      utxoScriptType: "",
+      utxoNote: "",
+      protocolSectionTitle: "NEAR Receipt & Action Execution",
+      protocolRows: [
+        { label: "Action", value: "Transfer { deposit }", mono: true, accent: true },
+        { label: "Execution Status", value: "SuccessValue", accent: true },
+        { label: "Gas Attached / Used", value: "3.00 Tgas / 0.42 Tgas" },
+      ],
+      versionLabel: "Shard / Block",
+      versionValue: `Shard #0 · Block #${blockNum.toLocaleString()}`,
+    };
+  }
+
+  if (chain === "atom") {
+    return {
+      brandTitle: "Mintscan",
+      badgeText: "Cosmos Hub · CometBFT",
+      confirmLabel: "Instant Finality (CometBFT)",
+      txIdLabel: "TxHash",
+      blockLabel: "Height",
+      blockSub: `cosmoshub-4 (${meta.confirmations} blocks)`,
+      feePrimary: `${formatAmount(feeCoinAmt, 6)} ATOM`,
+      feeRateTitle: "Message Type",
+      feeRatePrimary: "/cosmos.bank.v1beta1.MsgSend",
+      feeRateBadge: "IBC Ready",
+      sizeTitle: "Gas Wanted / Used",
+      sizePrimary: `${(meta.gasLimit || 100000).toLocaleString()} / ${(meta.gasUsed || 78420).toLocaleString()}`,
+      sizeSub: "uatom fee denom",
+      features: ["CometBFT PoS", "Cosmos SDK"],
+      isUtxoModel: false,
+      utxoScriptType: "",
+      utxoNote: "",
+      protocolSectionTitle: "Cosmos SDK Bank MsgSend Execution",
+      protocolRows: [
+        { label: "TypeUrl", value: "/cosmos.bank.v1beta1.MsgSend", mono: true, accent: true },
+        { label: "Code", value: "0 (OK)", accent: true },
+        { label: "Chain ID", value: "cosmoshub-4", mono: true },
+      ],
+      versionLabel: "Chain / Sequence",
+      versionValue: `cosmoshub-4 · Seq ${meta.nonce}`,
+    };
+  }
+
+  if (chain === "sui") {
+    return {
+      brandTitle: "Suiscan",
+      badgeText: "Sui Mainnet · Mysticeti Move",
+      confirmLabel: "Checkpoint Finalized",
+      txIdLabel: "Transaction Digest",
+      blockLabel: "Checkpoint",
+      blockSub: `Epoch 680 · ${meta.confirmations} Checkpoints`,
+      feePrimary: `${formatAmount(feeCoinAmt, 6)} SUI`,
+      feeRateTitle: "Computation Fee",
+      feeRatePrimary: "1,000 MIST/unit",
+      feeRateBadge: "Move VM",
+      sizeTitle: "Storage Rebate",
+      sizePrimary: "988,000 MIST",
+      sizeSub: "Object Model",
+      features: ["Mysticeti DAG", "Sui Move"],
+      isUtxoModel: false,
+      utxoScriptType: "",
+      utxoNote: "",
+      protocolSectionTitle: "Sui Programmable Transaction Block (PTB)",
+      protocolRows: [
+        { label: "Command #0", value: "TransferObjects([Coin<0x2::sui::SUI>], Recipient)", mono: true, accent: true },
+        { label: "Execution Status", value: "Success", accent: true },
+        { label: "Gas Object", value: "0x2::coin::Coin<0x2::sui::SUI>", mono: true },
+      ],
+      versionLabel: "Checkpoint / Epoch",
+      versionValue: `Checkpoint #${blockNum.toLocaleString()} · Epoch 680`,
+    };
+  }
+
   return {
     brandTitle: chain.toUpperCase(),
     badgeText: `${chain.toUpperCase()} Mainnet`,
@@ -416,7 +566,6 @@ export function ExplorerSheet({
   const coin = effectiveTx ? (COIN_BY_ID[effectiveTx.coinId] ?? getCoin(effectiveTx.symbol)) : COINS[0];
   const chain = coin?.chain ?? "btc";
   const destCoin = effectiveTx?.toCoinId ? COIN_BY_ID[effectiveTx.toCoinId] : undefined;
-  const explorer = getExplorer(chain);
 
   const myWalletAddr =
     addresses[chain] ||
@@ -490,19 +639,30 @@ export function ExplorerSheet({
       }
       // Build local address fallback
       const compat = detectAddressCompatibleCoins(q);
-      const addrChain = compat[0]?.chain ?? chain;
-      const localTxsForAddr = transactions.filter(
-        (t) =>
-          t.fromAddress?.toLowerCase() === qLower ||
-          t.toAddress?.toLowerCase() === qLower ||
-          (qLower === myWalletAddr.toLowerCase() && (COIN_BY_ID[t.coinId]?.chain === addrChain)),
-      );
+      const matchedLocalChains = Object.entries(addresses)
+        .filter(([, a]) => a && a.toLowerCase() === qLower)
+        .map(([ch]) => ch);
+      const addrChain = matchedLocalChains[0] ?? compat[0]?.chain ?? chain;
+      const localTxsForAddr = transactions
+        .filter(
+          (t) =>
+            t.fromAddress?.toLowerCase() === qLower ||
+            t.toAddress?.toLowerCase() === qLower ||
+            (matchedLocalChains.length > 0 &&
+              matchedLocalChains.includes(COIN_BY_ID[t.coinId]?.chain ?? "")),
+        )
+        .sort((a, b) => b.timestamp - a.timestamp);
       let rxUsd = 0;
       let sentUsd = 0;
       const rxByCoin: Record<string, number> = {};
       const sentByCoin: Record<string, number> = {};
       for (const t of localTxsForAddr) {
-        if (t.type === "receive" || t.type === "buy") {
+        if (t.status === "failed" || t.status === "pending") continue;
+        const isIn =
+          t.type === "receive" ||
+          t.type === "buy" ||
+          (t.toAddress?.toLowerCase() === qLower && t.fromAddress?.toLowerCase() !== qLower);
+        if (isIn) {
           rxUsd += t.usdValue;
           rxByCoin[t.symbol] = (rxByCoin[t.symbol] ?? 0) + t.amount;
         } else {
@@ -510,8 +670,13 @@ export function ExplorerSheet({
           sentByCoin[t.symbol] = (sentByCoin[t.symbol] ?? 0) + t.amount;
         }
       }
-      const isMine = Object.values(addresses).some((a) => a && a.toLowerCase() === qLower);
-      const coinsList = (compat.length > 0 ? compat : COINS.filter((c) => c.chain === addrChain)).map((c) => {
+      const isMine = matchedLocalChains.length > 0;
+      const coinsForLocal = isMine
+        ? COINS.filter((c) => matchedLocalChains.includes(c.chain))
+        : compat.length > 0
+          ? compat
+          : COINS.filter((c) => c.chain === addrChain);
+      const coinsList = coinsForLocal.map((c) => {
         const bal = isMine ? holdingAmount(holdings, c.id) : 0;
         const spec = getTokenSpec(c);
         return {
@@ -631,13 +796,20 @@ export function ExplorerSheet({
     contractAddr,
   );
 
+  const involvesMyWallet =
+    Boolean(fromAddr && fromAddr.toLowerCase() === myWalletAddr.toLowerCase()) ||
+    Boolean(toAddr && toAddr.toLowerCase() === myWalletAddr.toLowerCase());
+
   const changeSeed = sha256(new TextEncoder().encode(`utxo:change:${effectiveTx?.hash || effectiveTx?.id || "0"}`));
   const changeAddr = telemetry.isUtxoModel
     ? generateAddressFromSeed(coin?.kind ?? "btc", changeSeed)
     : fromAddr;
-  const changeAmt = Math.max(0, Number(currentBal.toFixed(8)));
-  const sameCoinFee = feeSym.toUpperCase() === (effectiveTx?.symbol ?? "BTC").toUpperCase();
   const txAmt = effectiveTx?.amount ?? 0;
+  const changeAmt =
+    involvesMyWallet && effectiveTx?.type === "send"
+      ? Math.max(0, Number(currentBal.toFixed(8)))
+      : Number((txAmt * 0.35 + 0.0042).toFixed(8));
+  const sameCoinFee = feeSym.toUpperCase() === (effectiveTx?.symbol ?? "BTC").toUpperCase();
   const inputAmt = telemetry.isUtxoModel
     ? Number((txAmt + (sameCoinFee ? feeCoinAmt : 0) + changeAmt).toFixed(8))
     : Number((txAmt + (sameCoinFee ? feeCoinAmt : 0)).toFixed(8));
@@ -684,7 +856,7 @@ export function ExplorerSheet({
                   <span>Tx Receipt</span>
                 </button>
               ) : (
-                <span className="flex size-7 items-center justify-center rounded-lg bg-[#6d5dfc] font-mono text-xs font-bold text-white">
+                <span className="flex size-7 items-center justify-center rounded-lg bg-[#05d18c] font-mono text-xs font-bold text-[#04120a]">
                   {telemetry.brandTitle[0].toLowerCase()}
                 </span>
               )}
@@ -753,7 +925,7 @@ export function ExplorerSheet({
                 className={cn(
                   "rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition-all",
                   viewMode === "tx"
-                    ? "bg-[#6d5dfc] text-white"
+                    ? "bg-[#05d18c] text-[#04120a]"
                     : "border border-white/10 bg-[#141923] text-zinc-300 hover:text-white",
                 )}
               >
@@ -836,7 +1008,7 @@ export function ExplorerSheet({
                         : "Genesis"}
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
-                      <Activity className="size-3 text-[#7c8cff]" />
+                      <Activity className="size-3 text-[#00d4ff]" />
                       Last Active:{" "}
                       {addressLookup.lastSeenAt
                         ? new Date(addressLookup.lastSeenAt).toLocaleString()
@@ -889,7 +1061,7 @@ export function ExplorerSheet({
                 <div className="rounded-xl border border-white/8 bg-[#0d1017] p-3">
                   <p className="font-mono text-[10px] text-zinc-400 uppercase">Total Transfers</p>
                   <p className="mt-1 font-mono text-sm font-bold text-white">{addressLookup.txCount}</p>
-                  <p className="mt-0.5 font-mono text-[10px] text-[#7c8cff]">Inception → Today</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#00d4ff]">Inception → Today</p>
                 </div>
               </div>
 
@@ -1016,7 +1188,7 @@ export function ExplorerSheet({
                             <button
                               type="button"
                               onClick={() => inspectTx(item)}
-                              className="font-mono text-[11px] font-bold text-[#7c8cff] hover:underline"
+                              className="font-mono text-[11px] font-bold text-[#00d4ff] hover:underline"
                             >
                               {shortAddress(item.hash || item.id, 8, 6)}
                             </button>
@@ -1045,7 +1217,7 @@ export function ExplorerSheet({
                                 <button
                                   type="button"
                                   onClick={() => inspectAddress(item.fromAddress!)}
-                                  className="text-[#7c8cff] hover:underline"
+                                  className="text-[#00d4ff] hover:underline"
                                 >
                                   {shortAddress(item.fromAddress, 6, 5)}
                                 </button>
@@ -1058,7 +1230,7 @@ export function ExplorerSheet({
                                 <button
                                   type="button"
                                   onClick={() => inspectAddress(item.toAddress!)}
-                                  className="text-[#7c8cff] hover:underline"
+                                  className="text-[#00d4ff] hover:underline"
                                 >
                                   {shortAddress(item.toAddress, 6, 5)}
                                 </button>
@@ -1110,7 +1282,7 @@ export function ExplorerSheet({
                 <button
                   type="button"
                   onClick={() => void copyVal("txid", effectiveTx.hash)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#7c8cff] hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#00d4ff] hover:underline"
                 >
                   {copiedKey === "txid" ? (
                     <>
@@ -1142,7 +1314,7 @@ export function ExplorerSheet({
 
               <div className="rounded-2xl border border-white/10 bg-[#141923] p-3.5">
                 <p className="text-[11px] text-zinc-400">{telemetry.blockLabel}</p>
-                <p className="mt-1 font-mono text-sm font-bold text-[#7c8cff] tabular">
+                <p className="mt-1 font-mono text-sm font-bold text-[#00d4ff] tabular">
                   #{blockNum.toLocaleString()}
                 </p>
                 <p className="mt-0.5 text-[11px] text-zinc-400">{telemetry.blockSub}</p>
@@ -1212,7 +1384,7 @@ export function ExplorerSheet({
                       <button
                         type="button"
                         onClick={() => inspectAddress(fromAddr)}
-                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        className="text-left font-mono text-[11px] break-all text-[#00d4ff] underline decoration-[#00d4ff]/40 underline-offset-4 hover:text-[#05d18c]"
                       >
                         {fromAddr}
                       </button>
@@ -1255,7 +1427,7 @@ export function ExplorerSheet({
                         <button
                           type="button"
                           onClick={() => inspectAddress(toAddr)}
-                          className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                          className="text-left font-mono text-[11px] break-all text-[#00d4ff] underline decoration-[#00d4ff]/40 underline-offset-4 hover:text-[#05d18c]"
                         >
                           {toAddr}
                         </button>
@@ -1311,7 +1483,7 @@ export function ExplorerSheet({
                       <button
                         type="button"
                         onClick={() => inspectAddress(fromAddr)}
-                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        className="text-left font-mono text-[11px] break-all text-[#00d4ff] underline decoration-[#00d4ff]/40 underline-offset-4 hover:text-[#05d18c]"
                       >
                         {fromAddr}
                       </button>
@@ -1349,7 +1521,7 @@ export function ExplorerSheet({
                       <button
                         type="button"
                         onClick={() => inspectAddress(toAddr)}
-                        className="text-left font-mono text-[11px] break-all text-[#7c8cff] underline decoration-[#7c8cff]/40 underline-offset-4 hover:text-[#05d18c]"
+                        className="text-left font-mono text-[11px] break-all text-[#00d4ff] underline decoration-[#00d4ff]/40 underline-offset-4 hover:text-[#05d18c]"
                       >
                         {toAddr}
                       </button>
@@ -1436,13 +1608,15 @@ export function ExplorerSheet({
               </div>
 
               <dl className="mt-3 divide-y divide-white/10 text-xs">
-                <div className="flex items-center justify-between gap-3 py-2">
-                  <dt className="text-zinc-400">Post-Tx {coin?.symbol ?? effectiveTx.symbol} Vault Balance</dt>
-                  <dd className="text-right font-mono font-semibold text-white tabular">
-                    {formatAmount(currentBal, 8)} {coin?.symbol ?? effectiveTx.symbol}{" "}
-                    <span className="text-zinc-400">({formatUsdFull(currentBalUsd)})</span>
-                  </dd>
-                </div>
+                {involvesMyWallet ? (
+                  <div className="flex items-center justify-between gap-3 py-2">
+                    <dt className="text-zinc-400">Post-Tx {coin?.symbol ?? effectiveTx.symbol} Vault Balance</dt>
+                    <dd className="text-right font-mono font-semibold text-white tabular">
+                      {formatAmount(currentBal, 8)} {coin?.symbol ?? effectiveTx.symbol}{" "}
+                      <span className="text-zinc-400">({formatUsdFull(currentBalUsd)})</span>
+                    </dd>
+                  </div>
+                ) : null}
 
                 {effectiveTx.type === "swap" && destCoin ? (
                   <div className="flex items-center justify-between gap-3 py-2">
@@ -1533,7 +1707,7 @@ export function ExplorerSheet({
                           <button
                             type="button"
                             onClick={() => inspectTx(item)}
-                            className="font-mono text-[11px] font-bold text-[#7c8cff] hover:underline"
+                            className="font-mono text-[11px] font-bold text-[#00d4ff] hover:underline"
                           >
                             {shortAddress(item.hash || item.id, 7, 5)}
                           </button>

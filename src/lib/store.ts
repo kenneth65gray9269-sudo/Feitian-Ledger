@@ -174,6 +174,7 @@ interface WalletState {
     fromAmount: number;
     toAmount: number;
     usdValue: number;
+    prices?: Record<string, number>;
   }) => { ok: true; tx: Transaction } | { ok: false; error: string };
   settleDueSwaps: () => void;
   cancelSwap: (id: string) => { ok: true } | { ok: false; error: "forbidden" | "missing" | "already" | "spent" };
@@ -345,6 +346,16 @@ export const useWallet = create<WalletState>()(
           /* ignore */
         }
         if (useDeviceAuth.getState().pending) useDeviceAuth.getState().finish(false);
+        if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+          void navigator.serviceWorker.ready
+            .then((reg) => reg.pushManager.getSubscription())
+            .then(async (sub) => {
+              if (!sub?.endpoint) return;
+              const { removePushSubscription } = await import("@/lib/push");
+              await removePushSubscription({ data: { endpoint: sub.endpoint } }).catch(() => undefined);
+            })
+            .catch(() => undefined);
+        }
         void import("@/lib/perps-store").then((m) => m.usePerps.getState().reset()).catch(() => undefined);
         set({ authenticated: false, role: null, accountEmail: "", accountToken: "" });
       },
@@ -399,7 +410,7 @@ export const useWallet = create<WalletState>()(
           timestamp: partial.timestamp ?? Date.now(),
           status: partial.status ?? "confirmed",
         };
-        set((s) => ({ transactions: [tx, ...s.transactions].slice(0, 200) }));
+        set((s) => ({ transactions: [tx, ...s.transactions].slice(0, 1000) }));
         return tx;
       },
       simulateIncoming: (coinId, amount) => {
@@ -487,19 +498,35 @@ export const useWallet = create<WalletState>()(
         }
         return { ok: true, tx, rentalTx };
       },
-      swap: ({ fromId, toId, fromAmount, toAmount, usdValue }) => {
+      swap: ({ fromId, toId, fromAmount, toAmount, usdValue, prices }) => {
         const from = getCoin(fromId);
         const to = getCoin(toId);
         if (!from || !to) return { ok: false, error: "unknown_asset" };
         if (fromId === toId) return { ok: false, error: "same_asset" };
+        if (!Number.isFinite(fromAmount) || fromAmount <= 0 || !Number.isFinite(toAmount) || toAmount <= 0) {
+          return { ok: false, error: "invalid_amount" };
+        }
         const feeRate = swapFeeRate(fromId, toId);
         const fee = fromAmount * feeRate;
         const holding = get().holdings.find((h) => h.id === fromId);
-        if (!holding || holding.amount + 1e-12 < fromAmount) return { ok: false, error: "insufficient" };
-        const gasPlan = planSmartSend(get().holdings, fromId, fromAmount, { feeMode: "auto" });
-        get().debit(fromId, fromAmount);
-        if (gasPlan.ok && gasPlan.nativeGasDebit > 0 && gasPlan.feeCoin.id !== fromId) {
-          get().debit(gasPlan.feeCoin.id, gasPlan.nativeGasDebit);
+        if (!holding || !hasEnoughCoin(holding.amount, fromAmount, from.decimals)) {
+          return { ok: false, error: "insufficient" };
+        }
+        const gasPlan = planSmartSend(get().holdings, fromId, fromAmount, { feeMode: "auto", prices });
+        if (!get().debit(fromId, fromAmount)) {
+          return { ok: false, error: "insufficient" };
+        }
+        if (gasPlan.ok) {
+          if (gasPlan.nativeGasDebit > 0 && gasPlan.feeCoin.id !== fromId) {
+            get().debit(gasPlan.feeCoin.id, gasPlan.nativeGasDebit);
+          } else if (gasPlan.energyRental && fromId !== "tether") {
+            get().debit("tether", gasPlan.energyRental.amount);
+          } else if (gasPlan.fee > 0 && gasPlan.feeCoin.id === fromId) {
+            const rem = get().holdings.find((h) => h.id === fromId)?.amount ?? 0;
+            if (hasEnoughCoin(rem, gasPlan.fee, from.decimals)) {
+              get().debit(fromId, gasPlan.fee);
+            }
+          }
         }
         const delayed = false;
         if (!delayed) get().credit(toId, toAmount);

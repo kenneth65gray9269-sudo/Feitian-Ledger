@@ -6,25 +6,25 @@
   --font-display: "Poppins", "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --color-background: #1d1b32;
+  --color-background: #06090e;
   --color-foreground: #ffffff;
-  --color-card: #211e41;
-  --color-card-elevated: #2b2752;
-  --color-muted: #a7a7a7;
-  --color-muted-foreground: #a7a7a7;
-  --color-border: rgb(167 153 255 / 0.14);
-  --color-border-strong: rgb(167 153 255 / 0.26);
-  --color-primary: #704ef4;
-  --color-primary-fg: #ffffff;
-  --color-primary-hover: #8364ff;
-  --color-ring: #704ef4;
-  --color-success: #45e3c8;
+  --color-card: #0b111c;
+  --color-card-elevated: #101726;
+  --color-muted: #94a3b8;
+  --color-muted-foreground: #94a3b8;
+  --color-border: rgb(148 163 184 / 0.14);
+  --color-border-strong: rgb(5 209 140 / 0.3);
+  --color-primary: #05d18c;
+  --color-primary-fg: #04110b;
+  --color-primary-hover: #19e39e;
+  --color-ring: #05d18c;
+  --color-success: #05d18c;
   --color-danger: #fb7185;
   --color-warning: #f59e0b;
-  --color-promo: #2a2456;
-  --color-promo-fg: #c8bcff;
-  --color-input: #171529;
-  --color-accent-soft: rgb(112 78 244 / 0.16);
+  --color-promo: #0d1a27;
+  --color-promo-fg: #5eead4;
+  --color-input: #080d15;
+  --color-accent-soft: rgb(5 209 140 / 0.14);
 
   --radius-xs: 6px;
   --radius-sm: 10px;
@@ -33,9 +33,9 @@
   --radius-xl: 24px;
   --radius-2xl: 30px;
 
-  --shadow-border: 0 0 0 1px rgb(167 153 255 / 0.14);
-  --shadow-border-hover: 0 0 0 1px rgb(112 78 244 / 0.42);
-  --shadow-float: 0 24px 80px rgb(8 6 20 / 0.65);
+  --shadow-border: 0 0 0 1px rgb(148 163 184 / 0.14);
+  --shadow-border-hover: 0 0 0 1px rgb(5 209 140 / 0.42);
+  --shadow-float: 0 24px 80px rgb(3 6 12 / 0.75);
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -78,9 +78,9 @@
     overscroll-behavior-y: none;
     background-color: var(--color-background);
     background-image:
-      radial-gradient(850px circle at 15% -10%, rgb(112 78 244 / 0.18), transparent 55%),
-      radial-gradient(760px circle at 92% 8%, rgb(217 177 142 / 0.1), transparent 48%),
-      radial-gradient(900px circle at 50% 105%, rgb(57 58 101 / 0.35), transparent 58%);
+      radial-gradient(850px circle at 15% -10%, rgb(5 209 140 / 0.12), transparent 55%),
+      radial-gradient(760px circle at 92% 8%, rgb(0 212 255 / 0.08), transparent 48%),
+      radial-gradient(900px circle at 50% 105%, rgb(16 23 38 / 0.55), transparent 58%);
     color: var(--color-foreground);
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
@@ -141,32 +141,32 @@
 }
 
 .figma-surface {
-  background-color: #211e41;
-  box-shadow: inset 0px 4px 34px 0px rgba(54, 50, 90, 0.78);
-  border: 1px solid rgba(167, 153, 255, 0.12);
+  background-color: #0b111c;
+  box-shadow: inset 0px 4px 34px 0px rgba(5, 209, 140, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 .figma-balance-mesh {
-  background-color: #373542;
+  background-color: #0b111c;
   background-image:
-    radial-gradient(170px 135px at 54% 44%, rgba(112, 78, 244, 0.76), transparent 72%),
-    radial-gradient(210px 130px at 22% 52%, rgba(154, 96, 212, 0.58), transparent 75%),
-    radial-gradient(170px 130px at 80% 56%, rgba(215, 193, 169, 0.52), transparent 74%);
+    radial-gradient(190px 145px at 54% 44%, rgba(5, 209, 140, 0.38), transparent 72%),
+    radial-gradient(210px 130px at 22% 52%, rgba(0, 212, 255, 0.28), transparent 75%),
+    radial-gradient(170px 130px at 80% 56%, rgba(16, 185, 129, 0.22), transparent 74%);
 }
 
 .figma-welcome-aurora {
-  background-color: #2b2949;
+  background-color: #06090e;
   background-image:
-    radial-gradient(420px 420px at 82% 8%, rgba(108, 128, 166, 0.62), transparent 68%),
-    radial-gradient(460px 420px at 88% 58%, rgba(188, 138, 178, 0.55), transparent 70%),
-    radial-gradient(480px 440px at 8% 66%, rgba(218, 193, 158, 0.62), transparent 68%),
-    radial-gradient(460px 420px at 78% 92%, rgba(112, 78, 244, 0.68), transparent 68%);
+    radial-gradient(480px 440px at 82% 8%, rgba(5, 209, 140, 0.22), transparent 68%),
+    radial-gradient(460px 420px at 88% 58%, rgba(0, 212, 255, 0.16), transparent 70%),
+    radial-gradient(480px 440px at 8% 66%, rgba(16, 23, 38, 0.8), transparent 68%),
+    radial-gradient(460px 420px at 78% 92%, rgba(5, 209, 140, 0.2), transparent 68%);
 }
 
 .hardware-grid {
   background-image:
-    radial-gradient(700px circle at 18% 0%, rgba(112, 78, 244, 0.15), transparent 55%),
-    radial-gradient(600px circle at 88% 12%, rgba(182, 139, 194, 0.1), transparent 50%);
+    radial-gradient(700px circle at 18% 0%, rgba(5, 209, 140, 0.12), transparent 55%),
+    radial-gradient(600px circle at 88% 12%, rgba(0, 212, 255, 0.08), transparent 50%);
 }
 
 .scroll-x {

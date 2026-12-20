@@ -45,10 +45,21 @@ export function WalletActivityScreen() {
   const [filter, setFilter] = useState<"all" | "send" | "receive" | "swap" | "buy">("all");
   const [coinFilter, setCoinFilter] = useState<string>(() => {
     if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
+    return (
+      new URLSearchParams(window.location.search).get("coin") ||
+      sessionStorage.getItem("feitian-selected-coin") ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
   });
 
   useEffect(() => {
+    try {
+      sessionStorage.removeItem("feitian-selected-coin");
+    } catch {
+      /* ignore */
+    }
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -92,7 +103,7 @@ export function WalletActivityScreen() {
       />
 
       <div className="space-y-5 px-4 py-6 lg:px-7">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#211e41] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0b111c] p-4 sm:p-5">
           <div className="flex items-center gap-3">
             <span className="flex size-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-400">
               <Activity className="size-5" />
@@ -145,13 +156,13 @@ export function WalletActivityScreen() {
         </div>
 
         {grouped.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-[#211e41] py-16 text-center">
+          <div className="rounded-2xl border border-white/10 bg-[#0b111c] py-16 text-center">
             <p className="text-sm text-slate-400">{copy.wallet.historyEmpty}</p>
           </div>
         ) : (
           <div className="space-y-5">
             {grouped.map((group) => (
-              <div key={group.label} className="rounded-2xl border border-white/10 bg-[#211e41] p-4">
+              <div key={group.label} className="rounded-2xl border border-white/10 bg-[#0b111c] p-4">
                 <p className="mb-3 font-mono text-[10px] font-bold tracking-[0.14em] text-slate-400 uppercase">
                   {group.label}
                 </p>

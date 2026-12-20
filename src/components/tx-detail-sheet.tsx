@@ -4,6 +4,7 @@ import { ExplorerSheet } from "@/components/explorer-sheet";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useMarketMap } from "@/hooks/use-markets";
 import { COIN_BY_ID, getCoin, getFeeCoin, getTokenSpec, usdPrice } from "@/lib/coins";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
 import { formatAmount, formatUsdFull, shortAddress } from "@/lib/format";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
@@ -100,7 +101,7 @@ export function TransactionDetailSheet({
         }}
       />
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-3xl border border-white/10 bg-[#181a20] p-0 text-white sm:max-w-md [&>button]:hidden">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-3xl border border-white/10 bg-[#0b111c] p-0 text-white sm:max-w-md [&>button]:hidden">
           <div className="flex items-center justify-between px-5 pt-5 pb-2">
             <button
               type="button"
@@ -313,7 +314,7 @@ export function TransactionDetailSheet({
               </div>
             </div>
 
-            {tx.status === "pending" ? (
+            {tx.status === "pending" && tx.type === "send" ? (
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -324,7 +325,7 @@ export function TransactionDetailSheet({
                       const res = await mutatePendingTransferFn({
                         data: {
                           email: accountEmail,
-                          token: accountToken,
+                          token: accountToken || (hasAdminProof() ? adminProof() : ""),
                           txHash: tx.hash || tx.id,
                           action: "speed_up",
                         },
@@ -355,7 +356,7 @@ export function TransactionDetailSheet({
                       const res = await mutatePendingTransferFn({
                         data: {
                           email: accountEmail,
-                          token: accountToken,
+                          token: accountToken || (hasAdminProof() ? adminProof() : ""),
                           txHash: tx.hash || tx.id,
                           action: "cancel",
                         },

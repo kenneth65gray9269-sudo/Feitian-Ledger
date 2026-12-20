@@ -22,7 +22,7 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: APP_NAME },
       { name: "description", content: "FEITIAN LEDGER — Hardware-gated multi-chain vault for Feitian BioPass K49." },
-      { name: "theme-color", content: "#1d1b32" },
+      { name: "theme-color", content: "#06090e" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
       { name: "apple-mobile-web-app-title", content: APP_NAME },
@@ -67,9 +67,9 @@ function RootDocument() {
               offset={{ top: "calc(var(--safe-top) + 12px)" }}
               toastOptions={{
                 style: {
-                  background: "#211e41",
+                  background: "#0b111c",
                   color: "#ffffff",
-                  border: "1px solid rgba(112, 78, 244, 0.4)",
+                  border: "1px solid rgba(5, 209, 140, 0.35)",
                 },
               }}
             />

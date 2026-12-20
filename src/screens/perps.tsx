@@ -8,11 +8,12 @@ import { TransactionDetailSheet } from "@/components/tx-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WalletShell } from "@/components/wallet-shell";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { formatAmount, formatPct, formatUsd, formatUsdFull, shortAddress } from "@/lib/format";
 import { loadPerpMarkets, loadPerpMids, type PerpMarket } from "@/lib/perps-feed";
 import { liqPrice, PERP_FEE, positionPnl, usePerps } from "@/lib/perps-store";
 import { notifyWalletMove } from "@/lib/push";
-import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { holdingAmount, useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { cn } from "@/lib/utils";
@@ -47,9 +48,9 @@ function InfinityMark() {
     <svg viewBox="0 0 88 48" className="h-11 w-16 shrink-0" aria-hidden>
       <defs>
         <linearGradient id="perp-inf" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#8ec5ff" />
-          <stop offset="55%" stopColor="#3b6bff" />
-          <stop offset="100%" stopColor="#6d4dff" />
+          <stop offset="0%" stopColor="#05d18c" />
+          <stop offset="55%" stopColor="#00d4ff" />
+          <stop offset="100%" stopColor="#05d18c" />
         </linearGradient>
       </defs>
       <path
@@ -127,7 +128,22 @@ export function PerpsScreen() {
 
   async function submitDeposit() {
     const n = Number(amount);
-    const ok = await requestDeviceAuth("transaction");
+    if (!(n > 0) || !Number.isFinite(n)) {
+      setError("Enter an amount.");
+      return;
+    }
+    if (usdt + 1e-8 < n) {
+      setError("Not enough USDT in the wallet.");
+      return;
+    }
+    const ok = await requestDeviceAuth("transaction", {
+      actionTitle: "Authorize Perps Margin Deposit on BioPass K49",
+      asset: "USDT (TRC-20)",
+      amount: `${formatAmount(n, 4)} USDT`,
+      destination: "Perpetuals Clearing Vault",
+      network: "Tron",
+      fee: "0 USDT (Sponsored)",
+    });
     if (!ok) return;
     const res = deposit(n);
     if (!res.ok) {
@@ -137,17 +153,19 @@ export function PerpsScreen() {
     setLastMarginTx(res.tx);
     const title = `Sent ${formatAmount(n, 4)} USDT to Perps Margin`;
     const body = `${formatUsdFull(n)} · Tron (TRC-20)`;
+    const tag = `wallet-sent-${res.tx.hash}`;
+    claimNotice(tag);
     toast.success(title, { description: body });
     useBroadcastBanner.getState().trigger(
-      { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "sent" },
+      { coinId: "tether", symbol: "USDT", amount: n, hash: tag, direction: "sent" },
       7000,
     );
-    showLocalWalletNotification({ title, body, tag: `feitian-perps-dep-${res.tx.hash}`, url: "/wallet/perps" });
+    showLocalWalletNotification({ title, body, tag, url: "/wallet/perps" });
     if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
       void notifyWalletMove({
         data: {
           email: accountEmail,
-          token: accountToken,
+          token: accountToken || (hasAdminProof() ? adminProof() : ""),
           direction: "sent",
           symbol: "USDT",
           amount: n,
@@ -165,7 +183,22 @@ export function PerpsScreen() {
 
   async function submitWithdraw() {
     const n = Number(amount);
-    const ok = await requestDeviceAuth("transaction");
+    if (!(n > 0) || !Number.isFinite(n)) {
+      setError("Enter an amount.");
+      return;
+    }
+    if (balance + 1e-8 < n) {
+      setError("Not enough free margin.");
+      return;
+    }
+    const ok = await requestDeviceAuth("transaction", {
+      actionTitle: "Authorize Perps Margin Withdrawal on BioPass K49",
+      asset: "USDT (TRC-20)",
+      amount: `${formatAmount(n, 4)} USDT`,
+      destination: "Hardware Vault (TRC-20)",
+      network: "Tron",
+      fee: "0 USDT (Sponsored)",
+    });
     if (!ok) return;
     const res = withdraw(n);
     if (!res.ok) {
@@ -175,17 +208,19 @@ export function PerpsScreen() {
     setLastMarginTx(res.tx);
     const title = `Received +${formatAmount(n, 4)} USDT from Perps Margin`;
     const body = `${formatUsdFull(n)} credited to Tron (TRC-20) hardware vault`;
+    const tag = `wallet-received-${res.tx.hash}`;
+    claimNotice(tag);
     toast.success(title, { description: body });
     useBroadcastBanner.getState().trigger(
-      { coinId: "tether", symbol: "USDT", amount: n, hash: res.tx.hash, direction: "received" },
+      { coinId: "tether", symbol: "USDT", amount: n, hash: tag, direction: "received" },
       7000,
     );
-    showLocalWalletNotification({ title, body, tag: `feitian-perps-wd-${res.tx.hash}`, url: "/wallet/perps" });
+    showLocalWalletNotification({ title, body, tag, url: "/wallet/perps" });
     if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
       void notifyWalletMove({
         data: {
           email: accountEmail,
-          token: accountToken,
+          token: accountToken || (hasAdminProof() ? adminProof() : ""),
           direction: "received",
           symbol: "USDT",
           amount: n,
@@ -202,15 +237,37 @@ export function PerpsScreen() {
 
   async function submitOrder() {
     if (!ticket) return;
-    const ok = await requestDeviceAuth("transaction");
-    if (!ok) return;
+    const marginNum = Number(amount);
+    if (!(marginNum > 0) || !Number.isFinite(marginNum)) {
+      setError("Enter a margin amount.");
+      return;
+    }
     const price = live(ticket.market.coin, ticket.market.mark);
+    if (!(price > 0)) {
+      setError("Live price is unavailable.");
+      return;
+    }
+    const lev = Math.min(Math.max(1, Math.round(leverage)), Math.max(1, ticket.market.maxLeverage));
+    const notional = marginNum * lev;
+    const fee = notional * PERP_FEE;
+    if (balance + 1e-8 < marginNum + fee) {
+      setError("Not enough free margin for this size and fee.");
+      return;
+    }
+    const ok = await requestDeviceAuth("transaction", {
+      actionTitle: `Authorize ${ticket.side.toUpperCase()} ${ticket.market.symbol} (${lev}x) on BioPass K49`,
+      asset: `${ticket.market.symbol}-PERP`,
+      amount: `${formatUsdFull(notional)} (${formatUsdFull(marginNum)} Margin)`,
+      network: "Perpetuals Clearing Engine",
+      fee: formatUsdFull(fee),
+    });
+    if (!ok) return;
     const res = open({
       coin: ticket.market.coin,
       symbol: ticket.market.symbol,
       side: ticket.side,
-      leverage,
-      margin: Number(amount),
+      leverage: lev,
+      margin: marginNum,
       price,
       maxLeverage: ticket.market.maxLeverage,
     });
@@ -239,10 +296,28 @@ export function PerpsScreen() {
       <div className="mx-auto w-full max-w-4xl overflow-x-clip px-4 pt-4 pb-36 lg:px-7">
         <div className="flex items-center justify-between">
           <div className="flex gap-2">
-            <button type="button" aria-label="History" onClick={() => setView(view === "history" ? "list" : "history")} className="flex size-11 items-center justify-center rounded-full bg-card">
+            <button
+              type="button"
+              aria-label="History"
+              onClick={() => {
+                setAmount("");
+                setError("");
+                setView(view === "history" ? "list" : "history");
+              }}
+              className="flex size-11 items-center justify-center rounded-full bg-card"
+            >
               <History className="size-5" />
             </button>
-            <button type="button" aria-label="Settings" onClick={() => setView(view === "settings" ? "list" : "settings")} className="flex size-11 items-center justify-center rounded-full bg-card">
+            <button
+              type="button"
+              aria-label="Settings"
+              onClick={() => {
+                setAmount("");
+                setError("");
+                setView(view === "settings" ? "list" : "settings");
+              }}
+              className="flex size-11 items-center justify-center rounded-full bg-card"
+            >
               <Settings className="size-5" />
             </button>
           </div>
@@ -252,6 +327,8 @@ export function PerpsScreen() {
             aria-label="Search"
             onClick={() => {
               setSearchOpen((v) => !v);
+              setAmount("");
+              setError("");
               setView("list");
               if (searchOpen) setQuery("");
             }}
@@ -302,6 +379,7 @@ export function PerpsScreen() {
         {view === "history" ? (
           <div className="mt-6">
             <h2 className="text-lg font-semibold">Positions</h2>
+            {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
             {positions.length === 0 ? <p className="mt-6 text-sm text-muted">No positions yet.</p> : null}
             {positions.map((p) => {
               const liveMark = live(p.coin, 0);
@@ -330,8 +408,14 @@ export function PerpsScreen() {
                             setError("Live price is unavailable.");
                             return;
                           }
-                          const ok = await requestDeviceAuth("transaction");
+                          const ok = await requestDeviceAuth("transaction", {
+                            actionTitle: `Close ${p.symbol} ${p.side.toUpperCase()} (${p.leverage}x) on BioPass K49`,
+                            asset: `${p.symbol}-PERP`,
+                            amount: `${formatUsdFull(p.margin)} Margin · Est. PnL ${formatUsdFull(pnl)}`,
+                            network: "Perpetuals Clearing Engine",
+                          });
                           if (!ok) return;
+                          setError("");
                           close(p.id, closePx);
                         })()
                       }
@@ -368,7 +452,7 @@ export function PerpsScreen() {
               </h2>
               <InfinityMark />
             </div>
-            <button type="button" onClick={() => { setDepositOpen(true); setAmount(""); setError(""); }} className="mt-4 h-12 w-full rounded-full bg-[#5b4dff] text-sm font-semibold text-white">
+            <button type="button" onClick={() => { setDepositOpen(true); setAmount(""); setError(""); }} className="mt-4 h-12 w-full rounded-full bg-[#05d18c] text-sm font-bold text-[#04110b] shadow-[0_8px_24px_rgba(5,209,140,0.3)] hover:bg-[#19e39e]">
               Deposit
             </button>
 

@@ -24,31 +24,28 @@ export function DeviceLockHost() {
   const originCheck = checkWebAuthnOrigin();
   const activeKey = getActiveHardwareKey();
 
-  const triggerHardwarePrompt = useCallback(
-    async (touchFallback = false) => {
-      if (!pending) return;
-      setPhase("waiting");
-      setErrorMsg("");
-      try {
-        const ok = await signWithActiveFeitianK49(pending.challengeBytes, touchFallback);
-        if (!ok) {
-          setPhase("error");
-          setErrorMsg("Signature rejected by hardware verifier.");
-          return;
-        }
-        setPhase("verified");
-        window.setTimeout(() => {
-          finish(true);
-        }, 280);
-      } catch (err) {
-        const msg = formatWebAuthnError(err);
+  const triggerHardwarePrompt = useCallback(async () => {
+    if (!pending) return;
+    setPhase("waiting");
+    setErrorMsg("");
+    try {
+      const ok = await signWithActiveFeitianK49(pending.challengeBytes);
+      if (!ok) {
         setPhase("error");
-        setErrorMsg(msg);
-        toast.error(msg);
+        setErrorMsg("Signature rejected by hardware verifier.");
+        return;
       }
-    },
-    [pending, finish],
-  );
+      setPhase("verified");
+      window.setTimeout(() => {
+        finish(true);
+      }, 280);
+    } catch (err) {
+      const msg = formatWebAuthnError(err);
+      setPhase("error");
+      setErrorMsg(msg);
+      toast.error(msg);
+    }
+  }, [pending, finish]);
 
   useEffect(() => {
     if (!pending) {
@@ -83,7 +80,7 @@ export function DeviceLockHost() {
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-md">
       <div className="figma-surface relative w-full max-w-lg overflow-hidden rounded-3xl text-foreground shadow-[0_32px_90px_rgba(8,6,20,0.88)]">
-        <div className="flex items-center justify-between border-b border-border bg-[#191730] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-border bg-[#0b111c] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span className="flex size-2.5 rounded-full bg-primary animate-pulse" />
             <span className="font-mono text-[11px] font-semibold tracking-[0.16em] text-primary uppercase">
@@ -113,13 +110,13 @@ export function DeviceLockHost() {
               status={phase}
               compact
               onSensorClick={() => {
-                if (phase !== "verified") void triggerHardwarePrompt(true);
+                if (phase !== "verified") void triggerHardwarePrompt();
               }}
             />
           </div>
 
           {details && (details.asset || details.destination || details.amount) ? (
-            <div className="mb-4 space-y-2 rounded-2xl border border-border bg-[#191730] p-3.5 text-xs">
+            <div className="mb-4 space-y-2 rounded-2xl border border-border bg-[#0b111c] p-3.5 text-xs">
               {details.amount || details.asset ? (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted">Operation Value</span>
@@ -167,7 +164,7 @@ export function DeviceLockHost() {
                     href={HTTPS_URL}
                     className="mt-2 inline-block rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-black"
                   >
-                    Switch to {HTTPS_URL}
+                    Switch to Secure HTTPS Endpoint
                   </a>
                 </div>
               </div>
@@ -194,7 +191,7 @@ export function DeviceLockHost() {
               variant="solid"
               className="h-11 flex-[1.6] gap-2"
               disabled={phase === "verified"}
-              onClick={() => void triggerHardwarePrompt(true)}
+              onClick={() => void triggerHardwarePrompt()}
             >
               {phase === "verified" ? (
                 <>

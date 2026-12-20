@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronLeft, ExternalLink, Fingerprint } from "lucide-react";
 import { toast } from "sonner";
@@ -10,12 +10,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WalletShell } from "@/components/wallet-shell";
 import { useMarketMap } from "@/hooks/use-markets";
+import { adminProof, hasAdminProof } from "@/lib/admin-proof";
 import { saveCloudNow } from "@/lib/cloud-sync";
 import { COINS, getCoin, usdPrice } from "@/lib/coins";
 import { formatAmount, formatUsd, formatUsdFull } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { notifyWalletMove } from "@/lib/push";
-import { showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
+import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { useWallet, type Transaction } from "@/lib/store";
 import { requestDeviceAuth } from "@/lib/device-lock";
 import { track } from "@/lib/live";
@@ -40,9 +41,23 @@ export function WalletBuyScreen() {
   const markets = useMarketMap();
   const [coinId, setCoinId] = useState(() => {
     if (typeof window === "undefined") return "bitcoin";
-    const c = new URLSearchParams(window.location.search).get("coin")?.trim().toLowerCase() ?? "";
-    return c && getCoin(c) ? c : "bitcoin";
+    const c =
+      (new URLSearchParams(window.location.search).get("coin") ||
+        sessionStorage.getItem("feitian-selected-coin") ||
+        "")
+        .trim()
+        .toLowerCase();
+    const matched = c ? getCoin(c) : undefined;
+    return matched ? matched.id : "bitcoin";
   });
+
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem("feitian-selected-coin");
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [usd, setUsd] = useState("1000");
   const [card, setCard] = useState("4242 4242 4242 4242");
   const [expiry, setExpiry] = useState("12/28");
@@ -77,13 +92,15 @@ export function WalletBuyScreen() {
     setCompletedTx(res.tx);
     saveCloudNow();
     const depTitle = `Deposited +${formatAmount(receive, 6)} ${coin.symbol}`;
+    const tag = `wallet-received-${res.tx.hash}`;
+    claimNotice(tag);
     toast.success(depTitle, { description: `${formatUsdFull(spend)} · ${coin.chainName}` });
     useBroadcastBanner.getState().trigger(
       {
         coinId: coin.id,
         symbol: coin.symbol,
         amount: receive,
-        hash: res.tx.hash,
+        hash: tag,
         direction: "received",
       },
       7000,
@@ -91,14 +108,14 @@ export function WalletBuyScreen() {
     showLocalWalletNotification({
       title: depTitle,
       body: `${formatUsdFull(spend)} credited to your ${coin.chainName} hardware vault`,
-      tag: `feitian-buy-${res.tx.hash}`,
+      tag,
       url: "/wallet/activity",
     });
     if (import.meta.env.VITE_PAGES !== "true" && accountEmail) {
       void notifyWalletMove({
         data: {
           email: accountEmail,
-          token: accountToken,
+          token: accountToken || (hasAdminProof() ? adminProof() : ""),
           direction: "received",
           symbol: coin.symbol,
           amount: receive,
@@ -132,7 +149,7 @@ export function WalletBuyScreen() {
           <div className="flex items-center gap-2">
             <Link
               to="/wallet"
-              className="inline-flex size-8 items-center justify-center rounded-full bg-[#211e41] text-white hover:bg-[#2b2752]"
+              className="inline-flex size-8 items-center justify-center rounded-full bg-[#101726] text-white hover:bg-[#162033]"
               aria-label="Back to wallet"
             >
               <ChevronLeft className="size-4" />
@@ -160,8 +177,8 @@ export function WalletBuyScreen() {
                       className={cn(
                         "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
                         active
-                          ? "bg-[#704ef4] text-white shadow-[0_6px_18px_rgba(112,78,244,0.5)]"
-                          : "bg-[#1d1b32] text-[#a7a7a7] hover:text-white",
+                          ? "bg-[#05d18c] text-[#04110b] shadow-[0_6px_18px_rgba(5,209,140,0.4)]"
+                          : "bg-[#101726] text-[#a7a7a7] hover:text-white",
                       )}
                     >
                       <CoinIcon id={c.id} symbol={c.symbol} size={18} />
@@ -175,7 +192,7 @@ export function WalletBuyScreen() {
               <div className="relative flex h-[430px] items-center">
                 {/* Base Semicircular Glow & Figma Starburst SVG */}
                 <div className="pointer-events-none relative h-[390px] w-[240px] shrink-0">
-                  <div className="absolute top-1/2 -left-[210px] size-[420px] -translate-y-1/2 rounded-full border border-[#704ef4]/25 bg-[#292550]/65 shadow-[0_0_65px_rgba(112,78,244,0.22)]" />
+                  <div className="absolute top-1/2 -left-[210px] size-[420px] -translate-y-1/2 rounded-full border border-[#05d18c]/25 bg-[#101726]/65 shadow-[0_0_65px_rgba(5,209,140,0.2)]" />
                   <div className="absolute top-1/2 -left-[155px] size-[310px] -translate-y-1/2 rounded-full border border-dashed border-white/15" />
                   <img
                     src="/figma/radial-starburst.svg"
@@ -218,7 +235,7 @@ export function WalletBuyScreen() {
                               "block shrink-0 rounded-full",
                               selected
                                 ? "size-3 bg-[#f59e0b] shadow-[0_0_14px_#f59e0b]"
-                                : "size-2.5 bg-[#704ef4] shadow-[0_0_10px_#704ef4] group-hover:scale-125",
+                                : "size-2.5 bg-[#05d18c] shadow-[0_0_10px_#05d18c] group-hover:scale-125",
                             )}
                           />
                           <span
@@ -235,9 +252,8 @@ export function WalletBuyScreen() {
                   })}
                 </div>
 
-                {/* Right Center Target Readout Matching Figma (0:227 - "Bitcoin / 2.3456") */}
                 <div className="ml-auto flex flex-col items-end pr-2 text-right">
-                  <span className="text-xs font-semibold text-[#9e86ff]">{coin.name}</span>
+                  <span className="text-xs font-semibold text-[#05d18c]">{coin.name}</span>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="size-2 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24]" />
                     <span className="font-display text-2xl font-semibold text-white tabular sm:text-3xl">
@@ -263,7 +279,7 @@ export function WalletBuyScreen() {
                 <select
                   value={coinId}
                   onChange={(e) => setCoinId(e.target.value)}
-                  className="h-11 rounded-xl border border-white/10 bg-[#171529] px-3 text-sm text-white outline-none focus:border-[#704ef4]"
+                  className="h-11 rounded-xl border border-white/10 bg-[#06090e] px-3 text-sm text-white outline-none focus:border-[#05d18c]"
                 >
                   {COINS.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -278,11 +294,16 @@ export function WalletBuyScreen() {
                 <Input
                   inputMode="decimal"
                   value={usd}
-                  onChange={(e) => setUsd(e.target.value.replace(/[^0-9.]/g, ""))}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^0-9.]/g, "");
+                    const parts = raw.split(".");
+                    const clean = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join("")}` : raw;
+                    setUsd(clean);
+                  }}
                 />
               </label>
 
-              <div className="rounded-2xl bg-[#191730] p-4 text-xs">
+              <div className="rounded-2xl bg-[#06090e] p-4 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[#a7a7a7]">{copy.wallet.receiveAmt}</span>
                   <span className="flex items-center gap-2 font-semibold text-white tabular">
@@ -319,7 +340,7 @@ export function WalletBuyScreen() {
               <Button
                 variant="solid"
                 size="lg"
-                className="mt-1 h-13 w-full gap-2 rounded-2xl bg-[#704ef4] text-white shadow-[0_12px_28px_rgba(112,78,244,0.45)] hover:bg-[#8364ff]"
+                className="mt-1 h-13 w-full gap-2 rounded-2xl bg-[#05d18c] text-[#04110b] shadow-[0_12px_28px_rgba(5,209,140,0.35)] hover:bg-[#19e39e]"
                 disabled={spend < 10 || receive <= 0}
                 onClick={() => void confirm()}
               >
@@ -359,7 +380,7 @@ export function WalletBuyScreen() {
             >
               View Transaction Receipt
             </Button>
-            <Button asChild variant="solid" className="mt-2 w-full rounded-2xl bg-[#704ef4] text-white">
+            <Button asChild variant="solid" className="mt-2 w-full rounded-2xl bg-[#05d18c] font-bold text-[#04110b]">
               <Link to="/wallet">{copy.wallet.done}</Link>
             </Button>
           </div>

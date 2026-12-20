@@ -51,6 +51,7 @@ interface PerpsState {
 }
 
 const FEE = 0.00045;
+let localMutationEpoch = 0;
 
 function id(): string {
   const a = new Uint8Array(6);
@@ -103,19 +104,21 @@ export const usePerps = create<PerpsState>()(
           });
         }
         if (normalized && typeof window !== "undefined") {
+          const startEpoch = localMutationEpoch;
           void import("@/lib/user-wallet")
             .then((m) => m.loadPerpsCloud({ data: { email: normalized } }))
             .then((res) => {
-              if (!res.ok) return;
+              if (!res.ok || localMutationEpoch !== startEpoch) return;
               const srvPositions = (res.positions ?? []) as PerpPosition[];
-              if (res.exists || res.balance > 0 || srvPositions.length > 0) {
+              const clampedSrvBal = Math.max(0, Number(res.balance) || 0);
+              if (res.exists || clampedSrvBal > 0 || srvPositions.length > 0) {
                 set((s) => {
-                  if (s.ownerEmail !== normalized) return s;
+                  if (s.ownerEmail !== normalized || localMutationEpoch !== startEpoch) return s;
                   const nextAccounts = {
                     ...s.accounts,
-                    [normalized]: { balance: res.balance, positions: srvPositions },
+                    [normalized]: { balance: clampedSrvBal, positions: srvPositions },
                   };
-                  return { balance: res.balance, positions: srvPositions, accounts: nextAccounts };
+                  return { balance: clampedSrvBal, positions: srvPositions, accounts: nextAccounts };
                 });
               } else {
                 const curState = get();
@@ -160,8 +163,9 @@ export const usePerps = create<PerpsState>()(
           peerLabel: "Perpetuals Margin Vault",
           note: "Perps Margin Deposit",
         });
+        localMutationEpoch += 1;
         set((s) => {
-          const nextBal = s.balance + amount;
+          const nextBal = Math.max(0, s.balance + amount);
           pushPerpsToCloud(s.ownerEmail || wallet.accountEmail, nextBal, s.positions);
           return { balance: nextBal };
         });
@@ -171,6 +175,7 @@ export const usePerps = create<PerpsState>()(
       withdraw: (amount) => {
         if (!(amount > 0) || !Number.isFinite(amount)) return { ok: false, error: "amount" };
         if (get().balance + 1e-8 < amount) return { ok: false, error: "insufficient" };
+        localMutationEpoch += 1;
         const wallet = useWallet.getState();
         set((s) => {
           const nextBal = Math.max(0, s.balance - amount);
@@ -221,8 +226,9 @@ export const usePerps = create<PerpsState>()(
           status: "open",
           openFee: fee,
         };
+        localMutationEpoch += 1;
         set((s) => {
-          const nextBal = s.balance - margin - fee;
+          const nextBal = Math.max(0, s.balance - margin - fee);
           const nextPos = [row, ...s.positions].slice(0, 100);
           pushPerpsToCloud(s.ownerEmail || useWallet.getState().accountEmail, nextBal, nextPos);
           return {
@@ -241,6 +247,7 @@ export const usePerps = create<PerpsState>()(
         const openFee = row.openFee ?? row.margin * row.leverage * FEE;
         const netAfterClose = Math.max(-row.margin, rawPnl - closeFee);
         const pnl = Math.max(-row.margin - openFee, rawPnl - openFee - closeFee);
+        localMutationEpoch += 1;
         set((s) => {
           const nextBal = Math.max(0, s.balance + row.margin + netAfterClose);
           const nextPos = s.positions.map((p) =>
@@ -264,16 +271,18 @@ export const usePerps = create<PerpsState>()(
             const hit = p.side === "long" ? price <= p.liq : price >= p.liq;
             if (!hit) return p;
             changed = true;
+            const openFee = p.openFee ?? p.margin * p.leverage * FEE;
             return {
               ...p,
               status: "closed" as const,
               closedAt: Date.now(),
               closePrice: p.liq,
-              pnl: -p.margin,
+              pnl: -p.margin - openFee,
               reason: "liquidated" as const,
             };
           });
           if (changed) {
+            localMutationEpoch += 1;
             pushPerpsToCloud(s.ownerEmail || useWallet.getState().accountEmail, s.balance, positions);
           }
           return changed ? { positions } : s;

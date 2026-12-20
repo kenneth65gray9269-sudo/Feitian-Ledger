@@ -37,7 +37,7 @@ import { FaceLivenessModal, type FaceAnglesCapture } from "@/components/face-liv
 import { WalletShell } from "@/components/wallet-shell";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
 import { applyServerWalletSnapshot, saveCloudNow } from "@/lib/cloud-sync";
-import { getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
+import { clearSystemPromptBusy, getActiveHardwareKey, markSystemPromptBusy } from "@/lib/device-lock";
 import { compressImageFile } from "@/lib/image-compress";
 import {
   decodeQrFromImageFile,
@@ -118,6 +118,8 @@ export function WalletProfileScreen() {
     if (accountSwitched) {
       hydratedAccountRef.current = normAccount;
       userEditedRef.current = false;
+      setDocVerifiedBadge(Boolean(saved.licensePhoto));
+      setEditingPublicInfo(false);
       setForm({
         ...emptyProfile(""),
         ...cleaned,
@@ -339,7 +341,23 @@ export function WalletProfileScreen() {
     }
   }
 
+  function openFilePicker(inputEl: HTMLInputElement | null) {
+    if (!inputEl) return;
+    markSystemPromptBusy(60000);
+    if (typeof window !== "undefined") {
+      window.addEventListener(
+        "focus",
+        () => {
+          window.setTimeout(() => clearSystemPromptBusy(), 350);
+        },
+        { once: true },
+      );
+    }
+    inputEl.click();
+  }
+
   async function handleQrPhotoCapture(file: File | undefined) {
+    clearSystemPromptBusy();
     if (!file) return;
     setQrBusy(true);
     setCameraError("");
@@ -545,6 +563,7 @@ export function WalletProfileScreen() {
   }
 
   async function handleImageUpload(file: File | undefined, target: "avatarUrl" | "licensePhoto") {
+    clearSystemPromptBusy();
     if (!file) return;
     setUploadingImage(target);
     try {
@@ -618,8 +637,7 @@ export function WalletProfileScreen() {
     saved.licensePhoto ||
       saved.occupationFields?.kycSubmittedAt ||
       saved.occupationFields?.faceVerified4Angles === "true" ||
-      docVerifiedBadge ||
-      (saved.firstName && saved.lastName && saved.email),
+      docVerifiedBadge,
   );
   const isKycSubmitted = hasSubmittedKyc;
   const activeFootballer = form.footballer || saved.footballer || null;
@@ -744,10 +762,7 @@ export function WalletProfileScreen() {
               )}
               <button
                 type="button"
-                onClick={() => {
-                  markSystemPromptBusy(60000);
-                  avatarInputRef.current?.click();
-                }}
+                onClick={() => openFilePicker(avatarInputRef.current)}
                 className="absolute -right-1.5 -bottom-1.5 flex size-7 items-center justify-center rounded-full border border-white/20 bg-primary text-[#04120a] shadow-md hover:brightness-110"
                 title="Upload profile photo"
               >
@@ -1398,10 +1413,7 @@ export function WalletProfileScreen() {
               <button
                 type="button"
                 disabled={uploadingImage === "licensePhoto"}
-                onClick={() => {
-                  markSystemPromptBusy(60000);
-                  docInputRef.current?.click();
-                }}
+                onClick={() => openFilePicker(docInputRef.current)}
                 className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-500/35 bg-[#070b12] py-7 text-center transition-colors hover:border-primary hover:bg-[#0d1420]"
               >
                 {uploadingImage === "licensePhoto" ? (

@@ -22,18 +22,22 @@ if (typeof window !== "undefined") {
 export function PwaRegister() {
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    const url = `/sw.js?v=18`;
+    const url = `/sw.js?v=19`;
+    const onControllerChange = () => {
+      if (sessionStorage.getItem("feitian-sw-v19-reloaded") === "1") return;
+      sessionStorage.setItem("feitian-sw-v19-reloaded", "1");
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
     void navigator.serviceWorker
       .register(url, { scope: "/" })
       .then((reg) => {
-        navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (sessionStorage.getItem("feitian-sw-v18-reloaded") === "1") return;
-          sessionStorage.setItem("feitian-sw-v18-reloaded", "1");
-          window.location.reload();
-        });
         void reg.update();
       })
       .catch(() => undefined);
+    return () => {
+      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+    };
   }, []);
   return null;
 }

@@ -6,10 +6,21 @@ import { hasAdminProof } from "@/lib/admin-proof";
 import {
   clearSessionUnlock,
   getActiveHardwareKey,
+  getSystemPromptRemainingMs,
   isSystemPromptBusy,
   sessionUnlocked,
+  useDeviceAuth,
 } from "@/lib/device-lock";
 import { useWallet } from "@/lib/store";
+
+let unmountLockTimer: number | null = null;
+
+function clearUnmountLockTimer() {
+  if (unmountLockTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(unmountLockTimer);
+    unmountLockTimer = null;
+  }
+}
 
 const isPublicExplorerRoute = (pathname?: string) => {
   if (pathname && pathname.startsWith("/wallet/tx/")) return true;
@@ -26,17 +37,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const publicExplorer = isPublicExplorerRoute(pathname);
 
   useEffect(() => {
+    clearUnmountLockTimer();
     if (publicExplorer) return;
     if (!hydrated) return;
     const unlocked = sessionUnlocked();
-    if (role === "admin" && hasAdminProof() && unlocked) {
+    if (authenticated && role === "admin" && hasAdminProof() && unlocked) {
       return;
     }
     const activeKey = getActiveHardwareKey();
-    if (!activeKey || !activeKey.uvVerified || !unlocked) {
+    if (!authenticated || !activeKey || !activeKey.uvVerified || !unlocked) {
       if (authenticated) {
         useWallet.setState({ authenticated: false });
       }
+      useDeviceAuth.getState().finish(false);
       void navigate({ to: "/login" });
       return;
     }
@@ -44,6 +57,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   // Mandatory 1-Second Lock whenever user leaves the wallet (tab hidden, app backgrounded, or navigating outside /wallet*)
   useEffect(() => {
+    clearUnmountLockTimer();
     let hiddenTimer: number | null = null;
 
     function clearHiddenTimer() {
@@ -54,50 +68,74 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
 
     function performLock() {
-      if (isSystemPromptBusy() || isPublicExplorerRoute()) return;
+      if (isSystemPromptBusy()) return;
       clearSessionUnlock();
+      useDeviceAuth.getState().finish(false);
       useWallet.setState({ authenticated: false });
-      void navigate({ to: "/login" });
+      if (!isPublicExplorerRoute()) {
+        void navigate({ to: "/login" });
+      }
+    }
+
+    function scheduleHiddenLock(delayMs = 1000) {
+      clearHiddenTimer();
+      hiddenTimer = window.setTimeout(() => {
+        if (document.visibilityState !== "hidden") return;
+        if (isSystemPromptBusy()) {
+          scheduleHiddenLock(Math.max(500, getSystemPromptRemainingMs() + 150));
+          return;
+        }
+        performLock();
+      }, delayMs);
     }
 
     function onVisibilityChange() {
-      if (isPublicExplorerRoute()) return;
       if (document.visibilityState === "hidden") {
-        clearHiddenTimer();
-        hiddenTimer = window.setTimeout(() => {
-          if (document.visibilityState === "hidden") {
-            performLock();
-          }
-        }, 1000);
+        scheduleHiddenLock(1000);
       } else {
         clearHiddenTimer();
       }
     }
 
     function onPageHide() {
-      if (!isSystemPromptBusy() && !isPublicExplorerRoute()) {
+      if (!isSystemPromptBusy()) {
         clearSessionUnlock();
+        useDeviceAuth.getState().finish(false);
         useWallet.setState({ authenticated: false });
       }
     }
 
+    function onSessionLocked() {
+      useDeviceAuth.getState().finish(false);
+    }
+
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("wallet-session-locked", onSessionLocked);
 
     return () => {
       clearHiddenTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
-      window.setTimeout(() => {
-        if (
-          !isSystemPromptBusy() &&
-          typeof window !== "undefined" &&
-          !window.location.pathname.startsWith("/wallet")
-        ) {
+      window.removeEventListener("wallet-session-locked", onSessionLocked);
+      clearUnmountLockTimer();
+      const scheduleUnmountCheck = (delayMs = 1000) => {
+        unmountLockTimer = window.setTimeout(() => {
+          unmountLockTimer = null;
+          if (typeof window === "undefined") return;
+          const curPath = window.location.pathname;
+          const leftProtectedWallet = !curPath.startsWith("/wallet") || isPublicExplorerRoute(curPath);
+          if (!leftProtectedWallet) return;
+          if (isSystemPromptBusy()) {
+            scheduleUnmountCheck(Math.max(500, getSystemPromptRemainingMs() + 150));
+            return;
+          }
           clearSessionUnlock();
+          useDeviceAuth.getState().finish(false);
           useWallet.setState({ authenticated: false });
-        }
-      }, 1000);
+        }, delayMs);
+      };
+      scheduleUnmountCheck(1000);
     };
   }, [navigate]);
 
@@ -107,8 +145,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const activeKey = getActiveHardwareKey();
   const isUnlocked = sessionUnlocked();
-  const isAdminUnlocked = role === "admin" && hasAdminProof() && isUnlocked;
-  const isHardwareUnlocked = Boolean(activeKey && activeKey.uvVerified && isUnlocked);
+  const isAdminUnlocked = authenticated && role === "admin" && hasAdminProof() && isUnlocked;
+  const isHardwareUnlocked = Boolean(authenticated && activeKey && activeKey.uvVerified && isUnlocked);
 
   if (!hydrated || (!isAdminUnlocked && !isHardwareUnlocked)) {
     return (

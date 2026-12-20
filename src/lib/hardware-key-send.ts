@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { getSql } from "@/lib/db";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
-import { hashPassword } from "@/lib/accounts-send";
+import { ADMIN_ACCOUNT } from "@/lib/auth-config";
+import { hashPassword, sessionMatches } from "@/lib/accounts-send";
 import { settlePrivate } from "@/lib/transfer-send";
 import { loadAppState, type CloudWallet } from "@/lib/cloud-state";
 import { ensureUserWallet, getAccountOwnerEmail } from "@/lib/user-wallet-send";
@@ -110,25 +111,38 @@ export function parseAuthenticatorData(b64Url: string): {
 }
 
 async function ensureHardwareAccountSession(email: string): Promise<string> {
+  const cleanEmail = email.trim().toLowerCase();
   const sql = await getSql();
   const rows = await sql.query<{ session_token: string }>(
-    "select session_token from app_accounts where email = $1",
-    [email],
+    "select session_token from app_accounts where lower(email) = $1",
+    [cleanEmail],
   );
   if (!rows[0]) {
     const token = randomBytes(24).toString("hex");
     const hash = await hashPassword(randomBytes(32).toString("hex"));
     await sql.query(
       "insert into app_accounts (email, password_hash, created_at, session_token) values ($1, $2, $3, $4)",
-      [email, hash, Date.now(), token],
+      [cleanEmail, hash, Date.now(), token],
     );
     return token;
   }
   const existing = rows[0].session_token || "";
   if (existing.length >= 20) return existing;
   const fresh = randomBytes(24).toString("hex");
-  await sql.query("update app_accounts set session_token = $1 where email = $2", [fresh, email]);
+  await sql.query("update app_accounts set session_token = $1 where lower(email) = $2", [fresh, cleanEmail]);
   return fresh;
+}
+
+async function verifyAccountWalletAuth(targetOrOwnerEmail: string, token?: string): Promise<boolean> {
+  const cleanEmail = (targetOrOwnerEmail || "").trim().toLowerCase();
+  const cleanToken = (token || "").trim();
+  if (!cleanEmail || !cleanToken || cleanToken === "admin-session") return false;
+  if (cleanToken === ADMIN_ACCOUNT.password) return true;
+  if (cleanToken.length < 20) return false;
+  if (await sessionMatches(cleanEmail, cleanToken)) return true;
+  const ownerEmail = getAccountOwnerEmail(cleanEmail);
+  if (ownerEmail !== cleanEmail && (await sessionMatches(ownerEmail, cleanToken))) return true;
+  return false;
 }
 
 async function loadFeitianPrimaryVault(): Promise<CloudWallet> {
@@ -164,7 +178,7 @@ export async function listHardwareVaultsServer(): Promise<{ ok: true; vaults: Ha
      from hardware_keys
      where credential_id not like 'admin-k49-%'
      order by last_used_at desc
-     limit 50`,
+     limit 500`,
   );
 
   const vaults: HardwareVaultSummary[] = [];
@@ -246,25 +260,17 @@ export async function enrollHardwareVaultServer(input: {
   await ensureHardwareSchema();
   const sql = await getSql();
 
-  // Check if this hardware key credentialId OR the same physical Feitian BioPass K49 key
-  // (identified by its 20-char hardware device signature at offset 22..42) already owns an account!
-  const hwDeviceSig = credentialId.length >= 44 ? credentialId.slice(22, 42) : "";
+  // Match strictly by exact credential_id so distinct physical K49 keys never merge into one account
   const existingRows = await sql.query<{
     wallet_email: string;
     key_label: string;
     uv_verified: boolean;
   }>(
-    hwDeviceSig
-      ? `select wallet_email, key_label, uv_verified
-         from hardware_keys
-         where credential_id not like 'admin-k49-%'
-           and (credential_id = $1 or substring(credential_id from 23 for 20) = $2)
-         order by (credential_id = $1) desc, uv_verified desc, created_at asc
-         limit 1`
-      : `select wallet_email, key_label, uv_verified
-         from hardware_keys
-         where credential_id = $1`,
-    hwDeviceSig ? [credentialId, hwDeviceSig] : [credentialId],
+    `select wallet_email, key_label, uv_verified
+     from hardware_keys
+     where credential_id = $1 and credential_id not like 'admin-k49-%'
+     limit 1`,
+    [credentialId],
   );
 
   const matchedExisting = existingRows[0];
@@ -436,15 +442,20 @@ export async function ensureAccountWalletsList(
 
 export async function listAccountWalletsServer(input: {
   ownerOrWalletEmail: string;
+  token?: string;
   credentialId?: string;
-}): Promise<{ ok: true; ownerEmail: string; wallets: AccountWalletSummary[] }> {
+}): Promise<{ ok: boolean; ownerEmail: string; wallets: AccountWalletSummary[] }> {
   const ownerEmail = getAccountOwnerEmail(input.ownerOrWalletEmail);
+  if (!(await verifyAccountWalletAuth(input.ownerOrWalletEmail, input.token))) {
+    return { ok: false, ownerEmail, wallets: [] };
+  }
   const wallets = await ensureAccountWalletsList(ownerEmail, input.credentialId);
-  return { ok: true as const, ownerEmail, wallets };
+  return { ok: true, ownerEmail, wallets };
 }
 
 export async function createAccountSubWalletServer(input: {
   ownerOrWalletEmail: string;
+  token?: string;
   credentialId?: string;
   label?: string;
 }): Promise<{
@@ -458,6 +469,9 @@ export async function createAccountSubWalletServer(input: {
   wallet: CloudWallet;
   accountWallets: AccountWalletSummary[];
 }> {
+  if (!(await verifyAccountWalletAuth(input.ownerOrWalletEmail, input.token))) {
+    throw new Error("Unauthorized session.");
+  }
   await ensureHardwareSchema();
   const sql = await getSql();
   const ownerEmail = getAccountOwnerEmail(input.ownerOrWalletEmail);
@@ -501,6 +515,7 @@ export async function createAccountSubWalletServer(input: {
 
 export async function switchAccountSubWalletServer(input: {
   targetWalletEmail: string;
+  token?: string;
   credentialId?: string;
 }): Promise<{
   ok: true;
@@ -513,6 +528,9 @@ export async function switchAccountSubWalletServer(input: {
   accountWallets: AccountWalletSummary[];
 }> {
   const targetEmail = input.targetWalletEmail.trim().toLowerCase();
+  if (!(await verifyAccountWalletAuth(targetEmail, input.token))) {
+    throw new Error("Unauthorized session.");
+  }
   const ownerEmail = getAccountOwnerEmail(targetEmail);
   const accountWallets = await ensureAccountWalletsList(ownerEmail, input.credentialId);
   const matched = accountWallets.find((w) => w.walletEmail === targetEmail);
@@ -578,7 +596,6 @@ export async function unlockHardwareVaultServer(input: {
 
   await ensureHardwareSchema();
   const sql = await getSql();
-  const hwDeviceSig = credentialId.length >= 44 ? credentialId.slice(22, 42) : "";
   const rows = await sql.query<{
     credential_id: string;
     wallet_email: string;
@@ -586,17 +603,11 @@ export async function unlockHardwareVaultServer(input: {
     uv_verified: boolean;
     sign_count: number;
   }>(
-    hwDeviceSig
-      ? `select credential_id, wallet_email, key_label, uv_verified, sign_count
-         from hardware_keys
-         where credential_id not like 'admin-k49-%'
-           and (credential_id = $1 or substring(credential_id from 23 for 20) = $2)
-         order by (credential_id = $1) desc, uv_verified desc, created_at asc
-         limit 1`
-      : `select credential_id, wallet_email, key_label, uv_verified, sign_count
-         from hardware_keys
-         where credential_id = $1 and credential_id not like 'admin-k49-%'`,
-    hwDeviceSig ? [credentialId, hwDeviceSig] : [credentialId],
+    `select credential_id, wallet_email, key_label, uv_verified, sign_count
+     from hardware_keys
+     where credential_id = $1 and credential_id not like 'admin-k49-%'
+     limit 1`,
+    [credentialId],
   );
   const row = rows[0];
   if (!row) {

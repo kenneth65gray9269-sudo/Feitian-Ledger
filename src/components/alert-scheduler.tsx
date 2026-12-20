@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { FEITIAN_PRIMARY_EMAIL } from "@/lib/addresses";
-import { getActiveHardwareKey } from "@/lib/device-lock";
 import { getPushPublicKey, pollUserNotifications, runDueAlerts, savePushSubscription } from "@/lib/push";
 import { claimNotice, showLocalWalletNotification, useBroadcastBanner } from "@/lib/send-pipeline";
 import { useWallet } from "@/lib/store";
@@ -15,13 +14,18 @@ function vapidKeyToBytes(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function resolveFeitianSubEmail(rawEmail: string): string {
-  const clean = (rawEmail || "").trim().toLowerCase();
-  if (clean && clean !== "amir.behi2333@gmail.com") return clean;
-  const hw = getActiveHardwareKey();
-  if (hw?.walletEmail) return hw.walletEmail.trim().toLowerCase();
-  if (clean === "amir.behi2333@gmail.com") return FEITIAN_PRIMARY_EMAIL.toLowerCase();
-  return "";
+function resolveFeitianSubEmail(rawEmail?: string): string {
+  if (typeof window === "undefined") return "";
+  const path = window.location.pathname;
+  if (!path.startsWith("/wallet") || path.startsWith("/wallet/tx/")) return "";
+  const state = useWallet.getState();
+  if (!state.authenticated) return "";
+  const clean = (rawEmail ?? state.accountEmail ?? "").trim().toLowerCase();
+  if (!clean) return "";
+  if (clean === "amir.behi2333@gmail.com" || clean === "feitian-k49@hardware.local") {
+    return FEITIAN_PRIMARY_EMAIL.toLowerCase();
+  }
+  return clean;
 }
 
 async function ensurePushSubscribed(email: string) {
@@ -57,7 +61,9 @@ async function ensurePushSubscribed(email: string) {
 /** Ensure background Web Push subscription is registered and poll per-user notifications. */
 export function AlertScheduler() {
   const email = useWallet((s) => s.accountEmail);
+  const authenticated = useWallet((s) => s.authenticated);
   useEffect(() => {
+    if (!authenticated || !email) return;
     void ensurePushSubscribed(email);
     if (typeof window === "undefined" || typeof Notification === "undefined") return;
     if (Notification.permission !== "default") return;
@@ -71,29 +77,31 @@ export function AlertScheduler() {
     };
     window.addEventListener("pointerdown", onFirstTap, { once: true, passive: true });
     return () => window.removeEventListener("pointerdown", onFirstTap);
-  }, [email]);
+  }, [email, authenticated]);
 
   useEffect(() => {
+    if (!authenticated || !email) return;
     const poll = async () => {
       const effectiveEmail = resolveFeitianSubEmail(useWallet.getState().accountEmail);
       if (!effectiveEmail) return;
       try {
         const res = await pollUserNotifications({ data: { email: effectiveEmail } });
         for (const item of res.items ?? []) {
-          if (!claimNotice(item.tag || item.id)) continue;
+          const noticeTag = item.tag || item.id;
+          if (!claimNotice(noticeTag)) continue;
           useBroadcastBanner.getState().trigger(
             {
               direction: "notice",
               title: item.title,
               body: item.body,
-              hash: item.id,
+              hash: noticeTag,
             },
             8000,
           );
           showLocalWalletNotification({
             title: item.title,
             body: item.body,
-            tag: item.tag || item.id,
+            tag: noticeTag,
             url: "/wallet/activity",
           });
         }
@@ -104,7 +112,7 @@ export function AlertScheduler() {
     void poll();
     const pollTimer = window.setInterval(() => void poll(), 3000);
     return () => window.clearInterval(pollTimer);
-  }, [email]);
+  }, [email, authenticated]);
 
   useEffect(() => {
     const tick = () => {

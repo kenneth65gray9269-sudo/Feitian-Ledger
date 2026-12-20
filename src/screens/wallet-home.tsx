@@ -370,11 +370,11 @@ export function WalletHomeScreen() {
             <button
               type="button"
               onClick={() => setShowVaultSwitcher((v) => !v)}
-              className="figma-surface inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-[#704ef4]"
+              className="figma-surface inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-[#05d18c]"
             >
-              <Wallet className="size-3.5 text-[#9e86ff]" />
+              <Wallet className="size-3.5 text-[#05d18c]" />
               <span className="max-w-[10rem] truncate">{vaultLabel}</span>
-              <span className="rounded-full bg-[#704ef4]/30 px-2 py-0.5 font-mono text-[10px] text-[#ded6ff]">
+              <span className="rounded-full bg-[#05d18c]/30 px-2 py-0.5 font-mono text-[10px] text-[#00d4ff]">
                 {Math.max(1, accountWallets.length)} {accountWallets.length > 1 ? "Wallets" : "Wallet"}
               </span>
               <ChevronDown className={cn("size-3.5 text-[#a7a7a7] transition-transform", showVaultSwitcher && "rotate-180")} />
@@ -383,7 +383,7 @@ export function WalletHomeScreen() {
             <button
               type="button"
               onClick={() => setShowVaultSwitcher(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#704ef4] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_8px_22px_rgba(112,78,244,0.45)] hover:bg-[#8364ff]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#05d18c] px-3.5 py-2 text-xs font-bold text-[#04110b] shadow-[0_8px_22px_rgba(5,209,140,0.45)] hover:bg-[#19e39e]"
             >
               <Plus className="size-3.5" />
               <span>New Wallet</span>
@@ -406,8 +406,8 @@ export function WalletHomeScreen() {
                   className={cn(
                     "flex shrink-0 items-center gap-2.5 rounded-2xl border px-3.5 py-2 text-left transition-all",
                     isCurrent
-                      ? "border-[#704ef4] bg-[#704ef4]/25 text-white shadow-[0_8px_24px_rgba(112,78,244,0.3)]"
-                      : "figma-surface text-[#d0cce8] hover:border-[#704ef4]/50 hover:text-white",
+                      ? "border-[#05d18c] bg-[#05d18c]/25 text-white shadow-[0_8px_24px_rgba(5,209,140,0.3)]"
+                      : "figma-surface text-[#d0cce8] hover:border-[#05d18c]/50 hover:text-white",
                   )}
                 >
                   <div>
@@ -443,7 +443,7 @@ export function WalletHomeScreen() {
               <button
                 type="button"
                 onClick={() => setShowVaultSwitcher(false)}
-                className="rounded-full bg-[#1d1b32] px-3 py-1 text-xs text-[#a7a7a7] hover:text-white"
+                className="rounded-full bg-[#06090e] px-3 py-1 text-xs text-[#a7a7a7] hover:text-white"
               >
                 Close
               </button>
@@ -455,13 +455,13 @@ export function WalletHomeScreen() {
                 value={newVaultLabel}
                 onChange={(e) => setNewVaultLabel(e.target.value)}
                 placeholder={`New wallet name (e.g. Savings Vault #${Math.max(1, accountWallets.length) + 1})`}
-                className="h-10 flex-1 rounded-xl border border-white/10 bg-[#171529] px-3.5 text-xs text-white placeholder:text-[#a7a7a7]/60 focus:border-[#704ef4] focus:outline-none"
+                className="h-10 flex-1 rounded-xl border border-white/10 bg-[#06090e] px-3.5 text-xs text-white placeholder:text-[#a7a7a7]/60 focus:border-[#05d18c] focus:outline-none"
               />
               <button
                 type="button"
                 disabled={creatingVault}
                 onClick={() => void handleQuickCreateHardwareWallet()}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#704ef4] px-4 text-xs font-semibold text-white shadow-[0_8px_22px_rgba(112,78,244,0.4)] hover:bg-[#8364ff] disabled:opacity-50"
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#05d18c] px-4 text-xs font-bold text-[#04110b] shadow-[0_8px_22px_rgba(5,209,140,0.4)] hover:bg-[#19e39e] disabled:opacity-50"
               >
                 <Plus className="size-4" />
                 <span>{creatingVault ? "Creating…" : "Create New Wallet"}</span>
@@ -484,8 +484,8 @@ export function WalletHomeScreen() {
                       className={cn(
                         "flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-all",
                         isCurrent
-                          ? "border-[#704ef4] bg-[#704ef4]/20 text-white"
-                          : "border-white/10 bg-[#1d1b32]/85 text-[#d0cce8] hover:border-[#704ef4]/50",
+                          ? "border-[#05d18c] bg-[#05d18c]/20 text-white"
+                          : "border-white/10 bg-[#06090e]/85 text-[#d0cce8] hover:border-[#05d18c]/50",
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -566,8 +566,8 @@ export function WalletHomeScreen() {
                 </div>
               </div>
 
-              {/* Bottom #211e41 Profit Strip (0:42 & 0:46) */}
-              <div className="flex items-center justify-between gap-4 bg-[#211e41] px-6 py-4">
+              {/* Bottom #0b111c Profit Strip (0:42 & 0:46) */}
+              <div className="flex items-center justify-between gap-4 bg-[#0b111c] px-6 py-4">
                 <div>
                   <p className="text-[14px] text-[#a7a7a7]">Profit &amp; Net Value</p>
                   <p className="mt-0.5 font-display text-lg font-semibold text-white tabular">
@@ -600,8 +600,8 @@ export function WalletHomeScreen() {
                   className={cn(
                     "flex flex-col items-center justify-center gap-1.5 rounded-2xl py-3 text-center transition-all",
                     act.hot
-                      ? "bg-[#704ef4] text-white shadow-[0_10px_26px_rgba(112,78,244,0.45)] hover:bg-[#8364ff]"
-                      : "figma-surface text-white hover:border-[#704ef4]/50",
+                      ? "bg-[#05d18c] font-bold text-[#04110b] shadow-[0_10px_26px_rgba(5,209,140,0.45)] hover:bg-[#19e39e]"
+                      : "figma-surface text-white hover:border-[#05d18c]/50",
                   )}
                 >
                   <act.icon className="size-4" />
@@ -616,22 +616,22 @@ export function WalletHomeScreen() {
             <div>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Cpu className="size-4 text-[#9e86ff]" />
-                  <span className="font-mono text-[11px] font-semibold text-[#cbbcff] uppercase">
+                  <Cpu className="size-4 text-[#05d18c]" />
+                  <span className="font-mono text-[11px] font-semibold text-[#00d4ff] uppercase">
                     BioPass K49 · [{keyMaterial.masterFingerprint}]
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Link
                     to="/qr-bridge"
-                    className="inline-flex items-center gap-1 rounded-full bg-[#1d1b32] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#cbbcff] hover:bg-[#704ef4] hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#06090e] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#00d4ff] hover:bg-[#05d18c] hover:text-[#04110b]"
                   >
                     <QrCode className="size-3" />
                     <span>QR Bridge</span>
                   </Link>
                   <Link
                     to="/wallet/settings"
-                    className="rounded-full bg-[#1d1b32] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#a7a7a7] hover:text-white"
+                    className="rounded-full bg-[#06090e] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#a7a7a7] hover:text-white"
                   >
                     Keys
                   </Link>
@@ -690,10 +690,10 @@ export function WalletHomeScreen() {
                   <img
                     src={profile.avatarUrl || profile.footballer?.imageUrl}
                     alt={profile.firstName || "Profile"}
-                    className="size-10 shrink-0 rounded-full border border-[#704ef4]/50 object-cover"
+                    className="size-10 shrink-0 rounded-full border border-[#05d18c]/50 object-cover"
                   />
                 ) : (
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#704ef4]/20 text-[#cbbcff]">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#05d18c]/20 text-[#00d4ff]">
                     <User className="size-4" />
                   </span>
                 )}
@@ -705,7 +705,7 @@ export function WalletHomeScreen() {
                         : "Holder Identity & KYC"}
                     </p>
                     {profile.footballer ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#704ef4]/25 px-2 py-0.5 font-mono text-[9px] font-semibold text-[#ded6ff]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#05d18c]/25 px-2 py-0.5 font-mono text-[9px] font-semibold text-[#00d4ff]">
                         <Trophy className="size-2.5" />
                         {profile.footballer.marketValue}
                       </span>
@@ -720,7 +720,7 @@ export function WalletHomeScreen() {
                   </p>
                 </div>
               </div>
-              <span className="shrink-0 rounded-full bg-[#704ef4]/25 px-3 py-1 text-[10px] font-semibold text-[#ded6ff]">
+              <span className="shrink-0 rounded-full bg-[#05d18c]/25 px-3 py-1 text-[10px] font-semibold text-[#00d4ff]">
                 Profile →
               </span>
             </Link>
@@ -732,7 +732,7 @@ export function WalletHomeScreen() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <h2 className="font-display text-[20px] font-medium text-white">Assets</h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#211e41] px-2.5 py-0.5 text-[10px] font-medium text-[#45e3c8]">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0b111c] px-2.5 py-0.5 text-[10px] font-medium text-[#45e3c8]">
                 <span className="size-1.5 rounded-full bg-[#45e3c8] animate-pulse" />
                 Live Price
               </span>
@@ -762,7 +762,7 @@ export function WalletHomeScreen() {
                   to="/wallet/asset/$id"
                   params={{ id: r.id }}
                   className={cn(
-                    "figma-surface group flex flex-col items-center rounded-[18px] px-3.5 py-4 text-center transition-transform hover:-translate-y-0.5 hover:border-[#704ef4]/60",
+                    "figma-surface group flex flex-col items-center rounded-[18px] px-3.5 py-4 text-center transition-transform hover:-translate-y-0.5 hover:border-[#05d18c]/60",
                     !viewAllAssets && "w-[144px] shrink-0",
                   )}
                 >
@@ -780,7 +780,7 @@ export function WalletHomeScreen() {
                   </p>
 
                   {/* User's Holding in this Active Wallet */}
-                  <p className="mt-0.5 max-w-full truncate font-mono text-[10px] text-[#cbbcff] tabular">
+                  <p className="mt-0.5 max-w-full truncate font-mono text-[10px] text-[#00d4ff] tabular">
                     {hide
                       ? "••"
                       : r.amount > 1e-12
@@ -789,7 +789,7 @@ export function WalletHomeScreen() {
                   </p>
 
                   {/* Exact Figma Bottom Change Pill (0:88) */}
-                  <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#2d2956] bg-[#1d1b32] px-2.5 py-0.5 text-[11px] font-medium tabular">
+                  <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#101726] bg-[#06090e] px-2.5 py-0.5 text-[11px] font-medium tabular">
                     <span
                       className={cn(
                         "size-1.5 rounded-full",
@@ -847,7 +847,7 @@ export function WalletHomeScreen() {
                     className={cn(
                       "rounded-full px-3 py-1 text-xs font-medium transition-colors",
                       assetFilter === tabItem.id
-                        ? "bg-[#704ef4] text-white"
+                        ? "bg-[#05d18c] font-bold text-[#04110b]"
                         : "figma-surface text-[#a7a7a7] hover:text-white",
                     )}
                   >
@@ -862,7 +862,7 @@ export function WalletHomeScreen() {
                   value={qtext}
                   onChange={(e) => setQtext(e.target.value)}
                   placeholder="Search token or network…"
-                  className="h-9 w-full rounded-full border border-white/10 bg-[#211e41] pr-3.5 pl-9 text-xs text-white outline-none placeholder:text-[#a7a7a7] focus:border-[#704ef4]"
+                  className="h-9 w-full rounded-full border border-white/10 bg-[#0b111c] pr-3.5 pl-9 text-xs text-white outline-none placeholder:text-[#a7a7a7] focus:border-[#05d18c]"
                 />
               </div>
             </div>
@@ -875,7 +875,7 @@ export function WalletHomeScreen() {
                 return (
                   <div
                     key={r.id}
-                    className="figma-surface flex items-center justify-between gap-3 rounded-[16px] px-4 py-3 transition-colors hover:border-[#704ef4]/55"
+                    className="figma-surface flex items-center justify-between gap-3 rounded-[16px] px-4 py-3 transition-colors hover:border-[#05d18c]/55"
                   >
                     <Link
                       to="/wallet/asset/$id"
@@ -892,7 +892,7 @@ export function WalletHomeScreen() {
                             <p className="truncate text-sm font-medium text-white">
                               {rowTitle(r.id, r.meta!.name)}
                             </p>
-                            <span className="hidden rounded-full bg-[#1d1b32] px-2 py-0.5 font-mono text-[9px] text-[#b8abff] sm:inline">
+                            <span className="hidden rounded-full bg-[#06090e] px-2 py-0.5 font-mono text-[9px] text-[#00d4ff] sm:inline">
                               {badge}
                             </span>
                           </div>
@@ -939,7 +939,7 @@ export function WalletHomeScreen() {
                           window.history.pushState({}, "", `/wallet/send?coin=${encodeURIComponent(r.id)}`);
                           void navigate({ to: "/wallet/send" });
                         }}
-                        className="rounded-xl bg-[#704ef4]/25 px-2.5 py-1.5 text-[11px] font-semibold text-[#ded6ff] hover:bg-[#704ef4] hover:text-white"
+                        className="rounded-xl bg-[#05d18c]/25 px-2.5 py-1.5 text-[11px] font-semibold text-[#00d4ff] hover:bg-[#05d18c] hover:text-[#04110b]"
                       >
                         Send
                       </button>
@@ -964,12 +964,12 @@ export function WalletHomeScreen() {
           <section className="figma-surface min-w-0 self-start rounded-[22px] p-5 xl:col-span-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <div className="flex items-center gap-2">
-                <Activity className="size-4 text-[#9e86ff]" />
+                <Activity className="size-4 text-[#05d18c]" />
                 <h2 className="font-display text-sm font-semibold text-white">Recent Activity</h2>
               </div>
               <Link
                 to="/wallet/activity"
-                className="text-xs font-medium text-[#b8abff] hover:text-white"
+                className="text-xs font-medium text-[#00d4ff] hover:text-white"
               >
                 view all →
               </Link>
@@ -977,7 +977,7 @@ export function WalletHomeScreen() {
 
             {visibleTxs.length === 0 ? (
               <div className="py-12 text-center">
-                <Fingerprint className="mx-auto size-8 text-[#704ef4]/60" />
+                <Fingerprint className="mx-auto size-8 text-[#05d18c]/60" />
                 <p className="mt-2.5 text-xs font-semibold text-white">No Transactions Yet</p>
                 <p className="mt-1 text-[11px] text-[#a7a7a7]">
                   Every deposit, swap, and K49-signed transfer for {vaultLabel} appears here with full block explorer
@@ -1007,7 +1007,7 @@ export function WalletHomeScreen() {
                                     ? "Perps Withdraw"
                                     : tx.type}
                               </span>
-                              <span className="rounded-full bg-[#1d1b32] px-2 py-0.5 font-mono text-[9px] text-[#b8abff]">
+                              <span className="rounded-full bg-[#06090e] px-2 py-0.5 font-mono text-[9px] text-[#00d4ff]">
                                 {tx.tokenStandard || tx.symbol}
                               </span>
                             </div>
@@ -1030,7 +1030,7 @@ export function WalletHomeScreen() {
                           <button
                             type="button"
                             onClick={() => setExplorerTx(tx)}
-                            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#b8abff] hover:text-white"
+                            className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#00d4ff] hover:text-white"
                           >
                             <span>Explorer</span>
                             <ExternalLink className="size-2.5" />

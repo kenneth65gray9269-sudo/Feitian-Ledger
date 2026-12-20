@@ -1228,7 +1228,7 @@ export function planSmartSend(
           ok: false,
           error: "insufficient_gas",
           feeCoin,
-          requiredFee: 6.446,
+          requiredFee: coin.fee,
           availableFee: normalizeCoinAmount(availTrx, feeCoin.decimals),
         };
       }

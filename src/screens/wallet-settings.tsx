@@ -32,7 +32,7 @@ import {
   switchWalletInAccount,
 } from "@/lib/device-lock";
 import type { AccountWalletSummary } from "@/lib/hardware-key-send";
-import { getPushPublicKey, removePushSubscription, runDueAlerts, savePushSubscription } from "@/lib/push";
+import { getPushPublicKey, removePushSubscription, savePushSubscription } from "@/lib/push";
 import { useWallet } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -98,7 +98,6 @@ function AlertToggle() {
       await savePushSubscription({
         data: { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, email },
       });
-      await runDueAlerts({ data: { force: true } });
       setOn(true);
       toast.success("Hardware vault push notifications enabled.");
     } catch {
@@ -127,7 +126,7 @@ function AlertToggle() {
   }
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-[#211e41] p-5">
+    <section className="rounded-2xl border border-white/10 bg-[#0b111c] p-5">
       <p className="font-mono text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
         VAPID TELEMETRY DISPATCH
       </p>
@@ -249,7 +248,7 @@ export function WalletSettingsScreen() {
           if (!next) setRevealedChain("");
         }}
       >
-        <DialogContent className="max-h-[88dvh] w-[min(100%-1.5rem,42rem)] overflow-y-auto rounded-2xl border border-emerald-500/30 bg-[#211e41] text-white">
+        <DialogContent className="max-h-[88dvh] w-[min(100%-1.5rem,42rem)] overflow-y-auto rounded-2xl border border-emerald-500/30 bg-[#0b111c] text-white">
           <DialogTitle className="flex items-center gap-2 font-display text-base font-bold">
             <KeyRound className="size-4 text-emerald-400" />
             <span>BioPass K49 Enclave Key Attestation & Private Keys</span>
@@ -259,7 +258,7 @@ export function WalletSettingsScreen() {
           </DialogDescription>
 
           <div data-private className="mt-3 space-y-3">
-            <div className="rounded-xl border border-emerald-500/25 bg-[#191730] p-3.5 text-xs">
+            <div className="rounded-xl border border-emerald-500/25 bg-[#06090e] p-3.5 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[10px] text-emerald-400 uppercase">
                   Master Enclave Attestation Hash ID
@@ -281,14 +280,16 @@ export function WalletSettingsScreen() {
               </div>
               <p className="mt-1 font-mono text-[11px] break-all text-white">{keyMaterial.masterKeyHashId}</p>
               <p className="mt-1 font-mono text-[10px] text-slate-400">
-                BIP-32 Master Fingerprint: [{keyMaterial.masterFingerprint}] · Vault: {accountEmail || "Primary Enclave"}
+                BIP-32 Master Fingerprint: [{keyMaterial.masterFingerprint}] · Vault:{" "}
+                {activeKey?.keyLabel ||
+                  (accountEmail && !accountEmail.endsWith("@feitian.ledger") ? accountEmail : "Primary Enclave")}
               </p>
             </div>
 
             {keyMaterial.chains.map((item) => {
               const shown = revealedChain === item.chain;
               return (
-                <div key={item.chain} className="rounded-xl border border-white/10 bg-[#191730] p-3.5 text-xs">
+                <div key={item.chain} className="rounded-xl border border-white/10 bg-[#06090e] p-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-display font-bold text-white">{item.label}</span>
@@ -304,7 +305,7 @@ export function WalletSettingsScreen() {
 
                   <p className="mt-1.5 font-mono text-[11px] break-all text-slate-400">Public: {item.address}</p>
 
-                  <div className="mt-2 rounded-lg border border-white/8 bg-[#26224a] p-2.5">
+                  <div className="mt-2 rounded-lg border border-white/8 bg-[#101726] p-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[10px] text-slate-400">{item.privateKeyFormat}</span>
                       <div className="flex items-center gap-2.5">
@@ -346,7 +347,7 @@ export function WalletSettingsScreen() {
       <div className="grid gap-5 px-4 py-6 lg:grid-cols-12 lg:px-7">
         {/* LEFT COLUMN: HARDWARE SECURITY MODULE & ENCLAVE KEY EXPORT */}
         <div className="space-y-5 lg:col-span-5">
-          <section className="rounded-2xl border border-emerald-500/25 bg-[#211e41] p-5">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#0b111c] p-5">
             <div className="flex items-center justify-between">
               <div>
                 <p className="font-mono text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
@@ -357,11 +358,11 @@ export function WalletSettingsScreen() {
               <ShieldCheck className="size-6 text-emerald-400" />
             </div>
 
-            <div className="my-4 flex justify-center rounded-xl border border-white/8 bg-[#191730] p-4">
+            <div className="my-4 flex justify-center rounded-xl border border-white/8 bg-[#06090e] p-4">
               <K49DeviceIllustration status={testingKey ? "waiting" : "ready"} compact />
             </div>
 
-            <dl className="space-y-2.5 rounded-xl border border-white/8 bg-[#191730] p-4 text-xs">
+            <dl className="space-y-2.5 rounded-xl border border-white/8 bg-[#06090e] p-4 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-muted">Hardware Module</dt>
                 <dd className="font-semibold text-white">{activeKey?.keyLabel || "FEITIAN BioPass K49"}</dd>
@@ -429,7 +430,7 @@ export function WalletSettingsScreen() {
 
         {/* RIGHT COLUMN: MULTI-VAULT SLOTS & 17-CHAIN PUBLIC REGISTRY */}
         <div className="space-y-5 lg:col-span-7">
-          <section className="rounded-2xl border border-emerald-500/25 bg-[#211e41] p-5">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#0b111c] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <Wallet className="size-5 text-emerald-400" />
@@ -453,7 +454,7 @@ export function WalletSettingsScreen() {
                 value={newVaultLabel}
                 onChange={(e) => setNewVaultLabel(e.target.value)}
                 placeholder={`New Vault Slot Label (e.g. Treasury Vault #${Math.max(1, accountWallets.length) + 1})`}
-                className="h-10 flex-1 rounded-xl border border-white/10 bg-[#191730] px-3 text-xs text-white placeholder:text-muted/60 focus:border-emerald-400 focus:outline-none"
+                className="h-10 flex-1 rounded-xl border border-white/10 bg-[#06090e] px-3 text-xs text-white placeholder:text-muted/60 focus:border-emerald-400 focus:outline-none"
               />
               <Button
                 type="button"
@@ -483,13 +484,13 @@ export function WalletSettingsScreen() {
                       className={cn(
                         "flex items-center justify-between gap-2 rounded-xl border p-3 text-xs",
                         isCurrent
-                          ? "border-[#704ef4] bg-[#704ef4]/20"
-                          : "border-white/10 bg-[#191730]",
+                          ? "border-[#05d18c] bg-[#05d18c]/15"
+                          : "border-white/10 bg-[#06090e]",
                       )}
                     >
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-white">{w.walletLabel || `Vault #${idx + 1}`}</p>
-                        <p className="mt-0.5 font-mono text-[11px] font-semibold text-[#45e3c8] tabular">
+                        <p className="mt-0.5 font-mono text-[11px] font-semibold text-[#05d18c] tabular">
                           {hide ? "••••" : formatUsdFull(walletUsd)}
                         </p>
                       </div>
@@ -500,8 +501,8 @@ export function WalletSettingsScreen() {
                         className={cn(
                           "shrink-0 rounded-lg px-2.5 py-1.5 font-mono text-[10px] font-bold transition-all",
                           isCurrent
-                            ? "bg-[#45e3c8]/20 text-[#45e3c8]"
-                            : "border border-[#704ef4]/50 bg-[#704ef4]/20 text-white hover:bg-[#704ef4]",
+                            ? "bg-[#05d18c]/20 text-[#05d18c]"
+                            : "border border-[#05d18c]/45 bg-[#05d18c]/15 text-[#05d18c] hover:bg-[#05d18c] hover:text-[#04110b]",
                         )}
                       >
                         {isCurrent
@@ -517,7 +518,7 @@ export function WalletSettingsScreen() {
             ) : null}
           </section>
 
-          <section className="rounded-2xl border border-white/10 bg-[#211e41] p-5">
+          <section className="rounded-2xl border border-white/10 bg-[#0b111c] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-sm font-bold text-white">Hardware Enclave Auto-Lock Policy</h2>
@@ -532,7 +533,7 @@ export function WalletSettingsScreen() {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-white/10 bg-[#211e41] p-5">
+          <section className="rounded-2xl border border-white/10 bg-[#0b111c] p-5">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="font-display text-sm font-bold text-white">17-Mainnet Hardware Address Registry</h2>
@@ -547,7 +548,7 @@ export function WalletSettingsScreen() {
 
             <div className="mt-3.5 grid gap-2 sm:grid-cols-2">
               {keyMaterial.chains.map((spec) => (
-                <div key={spec.chain} className="rounded-xl border border-white/8 bg-[#191730] p-3">
+                <div key={spec.chain} className="rounded-xl border border-white/8 bg-[#06090e] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-xs font-bold text-white">{spec.label}</span>

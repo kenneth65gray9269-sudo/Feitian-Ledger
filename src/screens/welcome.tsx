@@ -20,9 +20,11 @@ import {
   clearSessionUnlock,
   formatWebAuthnError,
   getActiveHardwareKey,
+  getSavedHardwareWallets,
   pairFeitianK49,
   sessionUnlocked,
   unlockWithFeitianK49,
+  useDeviceAuth,
   verifyAndActivateK49Fingerprint,
 } from "@/lib/device-lock";
 import { refreshCloud } from "@/lib/cloud-sync";
@@ -50,6 +52,7 @@ export function WelcomeScreen() {
     setMounted(true);
     // Visiting / or /login immediately locks any previously unlocked session
     clearSessionUnlock();
+    useDeviceAuth.getState().finish(false);
     if (useWallet.getState().authenticated) {
       useWallet.setState({ authenticated: false });
     }
@@ -61,7 +64,6 @@ export function WelcomeScreen() {
 
   useEffect(() => {
     try {
-      localStorage.removeItem("feitian-k49-wallets-list-v2");
       if (!authenticated && !fingerprintPendingKey) {
         clearSessionUnlock();
       }
@@ -82,7 +84,8 @@ export function WelcomeScreen() {
     setBusyMode("create");
     setDeviceState("waiting");
     try {
-      const labelToUse = customWalletLabel.trim() || "FEITIAN BioPass K49 #1";
+      const nextNum = getSavedHardwareWallets().length + 1;
+      const labelToUse = customWalletLabel.trim() || `FEITIAN BioPass K49 #${nextNum}`;
       const paired = await pairFeitianK49(labelToUse);
       if (paired.uvVerified) {
         setFingerprintPendingKey("");
@@ -167,7 +170,7 @@ export function WelcomeScreen() {
               <p className="font-display text-sm font-bold tracking-wider text-white uppercase">
                 FEITIAN LEDGER
               </p>
-              <p className="font-mono text-[10px] text-[#ded8ff]">
+              <p className="font-mono text-[10px] text-[#00d4ff]">
                 BIOPASS FIDO2 K49 · SECURE CRYPTO WALLET
               </p>
             </div>
@@ -176,13 +179,13 @@ export function WelcomeScreen() {
           <div className="flex items-center gap-2">
             <Link
               to="/qr-bridge"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#1d1b32]/80 px-3.5 py-1.5 font-mono text-[10px] font-semibold text-white shadow-[0_6px_20px_rgba(0,0,0,0.25)] backdrop-blur-md transition-colors hover:bg-[#211e41]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#0b111c]/85 px-3.5 py-1.5 font-mono text-[10px] font-semibold text-white shadow-[0_6px_20px_rgba(0,0,0,0.25)] backdrop-blur-md transition-colors hover:bg-[#101726]"
             >
-              <QrCode className="size-3.5 text-[#9e86ff]" />
+              <QrCode className="size-3.5 text-[#00d4ff]" />
               <span>WEB3 QR BRIDGE</span>
             </Link>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#211e41]/90 px-3.5 py-1.5 font-mono text-[10px] font-semibold text-[#45e3c8]">
-              <span className="size-1.5 rounded-full bg-[#45e3c8] animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#101726]/90 px-3.5 py-1.5 font-mono text-[10px] font-semibold text-[#05d18c]">
+              <span className="size-1.5 rounded-full bg-[#05d18c] animate-pulse" />
               CTAP2.1 · USB-C / NFC
             </span>
           </div>
@@ -190,7 +193,7 @@ export function WelcomeScreen() {
 
         {/* HTTPS Warning if accessed over non-HTTPS origin */}
         {mounted && !originCheck.ok ? (
-          <div className="mt-4 rounded-2xl border border-amber-400/40 bg-[#1d1b32]/90 p-4 text-xs text-amber-100 backdrop-blur-md">
+          <div className="mt-4 rounded-2xl border border-amber-400/40 bg-[#0b111c]/90 p-4 text-xs text-amber-100 backdrop-blur-md">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
               <div>
@@ -215,18 +218,17 @@ export function WelcomeScreen() {
         <main className="my-auto grid items-center gap-8 py-8 lg:grid-cols-12">
           {/* LEFT 7 COLS: FIGMA MAIN SCREEN (0:12) CAPSULE SHOWCASE + HEADLINE */}
           <div className="flex flex-col justify-center lg:col-span-7">
-            {/* Figma D-Capsule Deep Violet Card (#211e41, rounded-r-[190px]) */}
-            <div className="relative overflow-hidden rounded-[42px] rounded-r-[170px] bg-[#211e41] px-6 py-7 shadow-[inset_0px_3px_24px_0px_rgba(112,78,244,0.32),0_28px_70px_rgba(12,9,28,0.55)] sm:px-10 sm:py-8">
-              <div className="pointer-events-none absolute -top-12 right-8 size-44 rounded-full bg-[#704ef4]/25 blur-3xl" />
+            <div className="relative overflow-hidden rounded-[42px] rounded-r-[170px] border border-[#05d18c]/20 bg-[#0b111c] px-6 py-7 shadow-[inset_0px_3px_24px_0px_rgba(5,209,140,0.18),0_28px_70px_rgba(6,9,14,0.65)] sm:px-10 sm:py-8">
+              <div className="pointer-events-none absolute -top-12 right-8 size-44 rounded-full bg-[#05d18c]/20 blur-3xl" />
               <div className="flex flex-wrap items-center justify-between gap-2 pr-14 sm:pr-16">
-                <span className="inline-flex items-center gap-2 rounded-full bg-[#1d1b32]/90 px-3 py-1 font-mono text-[10px] text-[#d5d0f5]">
-                  <Usb className="size-3.5 text-[#9e86ff]" />
+                <span className="inline-flex items-center gap-2 rounded-full bg-[#101726]/90 px-3 py-1 font-mono text-[10px] text-slate-200">
+                  <Usb className="size-3.5 text-[#00d4ff]" />
                   <span>USB-C</span>
                   <span className="text-white/25">|</span>
-                  <Wifi className="size-3.5 text-[#45e3c8]" />
+                  <Wifi className="size-3.5 text-[#05d18c]" />
                   <span>ISO-14443 NFC</span>
                 </span>
-                <span className="font-mono text-[10px] font-semibold text-[#b8a6ff]">CC EAL6+ ENCLAVE</span>
+                <span className="font-mono text-[10px] font-semibold text-[#05d18c]">CC EAL6+ ENCLAVE</span>
               </div>
 
               <div className="mt-5 flex flex-col items-center justify-around gap-6 sm:flex-row">
@@ -290,9 +292,9 @@ export function WelcomeScreen() {
                     void handleCreateWallet();
                   }
                 }}
-                className="group mt-6 inline-flex h-[60px] items-center gap-4 rounded-[35px] bg-[#1d1b32] pr-7 pl-2.5 text-sm font-medium text-white shadow-[0_18px_40px_rgba(10,8,24,0.55)] transition-transform hover:scale-[1.02] active:scale-[0.99] disabled:opacity-60"
+                className="group mt-6 inline-flex h-[60px] items-center gap-4 rounded-[35px] border border-[#05d18c]/25 bg-[#0b111c] pr-7 pl-2.5 text-sm font-medium text-white shadow-[0_18px_40px_rgba(6,9,14,0.65)] transition-transform hover:scale-[1.02] active:scale-[0.99] disabled:opacity-60"
               >
-                <span className="flex size-[45px] items-center justify-center rounded-full bg-[#704ef4] text-white shadow-[0_0_24px_rgba(112,78,244,0.9)] transition-transform group-hover:translate-x-0.5">
+                <span className="flex size-[45px] items-center justify-center rounded-full bg-[#05d18c] text-[#04110b] shadow-[0_0_24px_rgba(5,209,140,0.6)] transition-transform group-hover:translate-x-0.5">
                   <ArrowRight className="size-5" />
                 </span>
                 <span>
@@ -308,8 +310,7 @@ export function WelcomeScreen() {
             </div>
           </div>
 
-          {/* RIGHT 5 COLS: HARDWARE PROVISIONING & MULTI-WALLET VAULT TERMINAL */}
-          <div className="rounded-[26px] border border-white/12 bg-[#1d1b32]/90 p-6 shadow-[0_28px_70px_rgba(8,6,22,0.68)] backdrop-blur-xl lg:col-span-5">
+          <div className="rounded-[26px] border border-[#05d18c]/20 bg-[#0b111c]/95 p-6 shadow-[0_28px_70px_rgba(6,9,14,0.75)] backdrop-blur-xl lg:col-span-5">
             <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
               <div>
                 <p className="text-xs font-semibold text-white">BioPass K49 Hardware Access</p>
@@ -317,14 +318,14 @@ export function WelcomeScreen() {
                   Create or unlock unlimited isolated wallets with your key
                 </p>
               </div>
-              <Fingerprint className="size-5 text-[#9e86ff]" />
+              <Fingerprint className="size-5 text-[#05d18c]" />
             </div>
 
             <div className="mt-4 space-y-3.5">
               {canOpenWalletDirectly ? (
                 <Link
                   to="/wallet"
-                  className="flex h-13 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#704ef4] font-display text-sm font-semibold text-white shadow-[0_12px_28px_rgba(112,78,244,0.48)] transition-all hover:bg-[#8364ff]"
+                  className="flex h-13 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#05d18c] font-display text-sm font-semibold text-[#04110b] shadow-[0_12px_28px_rgba(5,209,140,0.35)] transition-all hover:bg-[#19e39e]"
                 >
                   <CheckCircle2 className="size-4" />
                   <span>Enter Active Hardware Wallet</span>
@@ -344,55 +345,33 @@ export function WelcomeScreen() {
                         void handleFingerprintScanStep();
                       }
                     }}
-                    className="figma-surface cursor-pointer rounded-2xl p-4 text-left text-xs transition-all hover:border-[#704ef4]"
+                    className="figma-surface cursor-pointer rounded-2xl p-4 text-left text-xs transition-all hover:border-[#05d18c]"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 font-display font-semibold text-[#cbbcff]">
-                        <Fingerprint className="size-4 animate-pulse text-[#704ef4]" />
-                        Biometric UV Sensor Enrollment
+                      <span className="inline-flex items-center gap-1.5 font-display font-semibold text-[#45e3c8]">
+                        <Fingerprint className="size-4 animate-pulse text-[#05d18c]" />
+                        Biometric UV Sensor Verification
                       </span>
-                      <span className="rounded-full bg-[#704ef4]/25 px-2.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                        {fpScans}/3 SCANS
+                      <span className="rounded-full bg-[#05d18c]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#45e3c8]">
+                        {fpScans > 0 ? "VERIFYING SENSOR…" : "STEP 2 OF 2"}
                       </span>
                     </div>
                     <p className="mt-1.5 leading-relaxed text-[#a7a7a7]">
-                      Touch the capacitive sensor on your BioPass K49 key to seal private-key signing behind hardware
-                      biometric verification.
+                      Touch the capacitive fingerprint sensor on your BioPass K49 key to seal private-key signing behind
+                      hardware biometric verification.
                     </p>
-                    <div className="mt-3 grid grid-cols-3 gap-2">
-                      {[1, 2, 3].map((stepNum) => {
-                        const done = fpScans >= stepNum;
-                        const current = fpScans + 1 === stepNum;
-                        return (
-                          <div
-                            key={stepNum}
-                            className={cn(
-                              "flex items-center justify-center gap-1 rounded-xl border py-2 font-mono text-[10px] font-bold",
-                              done
-                                ? "border-[#45e3c8]/60 bg-[#45e3c8]/15 text-[#45e3c8]"
-                                : current
-                                  ? "border-[#704ef4] bg-[#704ef4]/20 text-white"
-                                  : "border-white/10 bg-[#1d1b32] text-[#a7a7a7]",
-                            )}
-                          >
-                            <Fingerprint className="size-3" />
-                            <span>{done ? `UV ${stepNum} ✓` : `UV ${stepNum}/3`}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
                   </div>
 
                   <button
                     type="button"
                     disabled={Boolean(busyMode)}
                     onClick={() => void handleFingerprintScanStep()}
-                    className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[#704ef4] font-display text-sm font-semibold text-white shadow-[0_12px_30px_rgba(112,78,244,0.48)] hover:bg-[#8364ff] disabled:opacity-60"
+                    className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[#05d18c] font-display text-sm font-semibold text-[#04110b] shadow-[0_12px_30px_rgba(5,209,140,0.35)] hover:bg-[#19e39e] disabled:opacity-60"
                   >
                     <Fingerprint className="size-4 animate-pulse" />
                     <span>
                       {busyMode === "enroll_fp"
-                        ? `Verifying BioPass K49 Sensor (${fpScans}/3)…`
+                        ? "Verifying BioPass K49 Fingerprint Sensor…"
                         : "Scan K49 Fingerprint & Unlock Workstation"}
                     </span>
                   </button>
@@ -418,7 +397,7 @@ export function WelcomeScreen() {
                       value={customWalletLabel}
                       onChange={(e) => setCustomWalletLabel(e.target.value)}
                       placeholder="e.g. Cold Vault #1"
-                      className="h-10 w-full rounded-xl border border-white/10 bg-[#171529] px-3 text-xs text-white placeholder:text-[#a7a7a7]/60 focus:border-[#704ef4] focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-white/10 bg-[#06090e] px-3 text-xs text-white placeholder:text-[#a7a7a7]/60 focus:border-[#05d18c] focus:outline-none"
                     />
                   </div>
 
@@ -429,8 +408,8 @@ export function WelcomeScreen() {
                     className={cn(
                       "flex h-13 w-full items-center justify-center gap-2 rounded-2xl font-display text-sm font-semibold transition-all disabled:opacity-60",
                       canOpenWalletDirectly
-                        ? "border border-[#704ef4]/45 bg-[#211e41] text-white hover:bg-[#2b2752]"
-                        : "bg-[#704ef4] text-white shadow-[0_12px_30px_rgba(112,78,244,0.48)] hover:bg-[#8364ff]",
+                        ? "border border-[#05d18c]/45 bg-[#101726] text-white hover:bg-[#162033]"
+                        : "bg-[#05d18c] text-[#04110b] shadow-[0_12px_30px_rgba(5,209,140,0.35)] hover:bg-[#19e39e]",
                     )}
                   >
                     <Plus className="size-4" />
@@ -445,7 +424,7 @@ export function WelcomeScreen() {
                     type="button"
                     disabled={Boolean(busyMode)}
                     onClick={() => void handleUnlockExisting()}
-                    className="figma-surface flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-xs font-semibold text-white transition-colors hover:bg-[#2b2752] disabled:opacity-60"
+                    className="figma-surface flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-xs font-semibold text-white transition-colors hover:bg-[#162033] disabled:opacity-60"
                   >
                     <ShieldCheck className="size-4 text-[#45e3c8]" />
                     <span>

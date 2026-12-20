@@ -14,25 +14,79 @@ export interface BroadcastBannerItem {
   until: number;
 }
 
+interface QueuedBannerEntry {
+  item: Omit<BroadcastBannerItem, "until">;
+  durationMs: number;
+}
+
 interface BroadcastBannerStore {
   active: BroadcastBannerItem | null;
+  queue: QueuedBannerEntry[];
   trigger: (item: Omit<BroadcastBannerItem, "until">, durationMs?: number) => void;
   dismiss: () => void;
 }
 
-export const useBroadcastBanner = create<BroadcastBannerStore>((set) => ({
-  active: null,
-  trigger: (item, durationMs = 7500) => {
-    const until = Date.now() + durationMs;
-    set({ active: { ...item, until } });
-    if (typeof window !== "undefined") {
-      window.setTimeout(() => {
-        set((s) => (s.active && s.active.until === until ? { active: null } : s));
-      }, durationMs);
+let bannerTimerId: number | null = null;
+
+function clearBannerTimer() {
+  if (bannerTimerId !== null && typeof window !== "undefined") {
+    window.clearTimeout(bannerTimerId);
+    bannerTimerId = null;
+  }
+}
+
+export const useBroadcastBanner = create<BroadcastBannerStore>((set, get) => {
+  const showNextOrClear = () => {
+    clearBannerTimer();
+    const currentQueue = get().queue;
+    if (currentQueue.length === 0) {
+      set({ active: null });
+      return;
     }
-  },
-  dismiss: () => set({ active: null }),
-}));
+    const [next, ...rest] = currentQueue;
+    const until = Date.now() + next.durationMs;
+    set({
+      active: { ...next.item, until },
+      queue: rest,
+    });
+    if (typeof window !== "undefined") {
+      bannerTimerId = window.setTimeout(() => {
+        showNextOrClear();
+      }, next.durationMs);
+    }
+  };
+
+  return {
+    active: null,
+    queue: [],
+    trigger: (rawItem, durationMs = 7500) => {
+      const item: Omit<BroadcastBannerItem, "until"> = {
+        ...rawItem,
+        title: rawItem.title ? sanitizeClientNotice(rawItem.title) : rawItem.title,
+        body: rawItem.body ? sanitizeClientNotice(rawItem.body) : rawItem.body,
+      };
+      const cur = get().active;
+      if (cur && cur.until > Date.now()) {
+        if (item.hash && (cur.hash === item.hash || get().queue.some((q) => q.item.hash === item.hash))) {
+          return;
+        }
+        set((s) => ({ queue: [...s.queue, { item, durationMs }] }));
+        return;
+      }
+      clearBannerTimer();
+      const until = Date.now() + durationMs;
+      set({ active: { ...item, until } });
+      if (typeof window !== "undefined") {
+        bannerTimerId = window.setTimeout(() => {
+          showNextOrClear();
+        }, durationMs);
+      }
+    },
+    dismiss: () => {
+      showNextOrClear();
+    },
+  };
+});
 
 export const SEND_STEPS = [
   "Checking the destination",
@@ -59,12 +113,13 @@ export function sendStepIndex(started: number, ends: number, now: number): numbe
   return Math.min(SEND_STEPS.length - 1, Math.floor(ratio * SEND_STEPS.length));
 }
 
-function sanitizeClientNotice(raw: string): string {
+export function sanitizeClientNotice(raw: string): string {
   if (!raw) return "";
   return raw
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\b\S+@(feitian\.ledger|wallet\.trust|wallet\.local|hardware\.local)\b/gi, "")
-    .replace(/\b[a-z0-9.-]+\.(sslip\.io|nip\.io|ledgerfeitian\.com|trustwallet\.com)(:\d+)?(\/\S*)?\b/gi, "")
+    .replace(/\b(?:https?:\/\/)?(?:www\.)?(?:[a-z0-9-]+\.)*(?:ledgerfeitian\.com|trustwallet\.com|sslip\.io|nip\.io|localhost)(?::\d+)?(?:\/\S*)?\b/gi, "")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?\b/g, "")
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s·•-]+|[\s·•-]+$/g, "")
     .trim();
@@ -78,7 +133,13 @@ export function showLocalWalletNotification(opts: {
 }) {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
-  const cleanTitle = sanitizeClientNotice(opts.title) || "FEITIAN LEDGER";
+  const rawTitle = sanitizeClientNotice(opts.title);
+  const cleanTitle =
+    !rawTitle || rawTitle.toUpperCase() === "FEITIAN LEDGER"
+      ? "FEITIAN LEDGER"
+      : rawTitle.toUpperCase().startsWith("FEITIAN")
+        ? rawTitle
+        : `FEITIAN LEDGER · ${rawTitle}`;
   const cleanBody = sanitizeClientNotice(opts.body);
   const payload = {
     body: cleanBody,

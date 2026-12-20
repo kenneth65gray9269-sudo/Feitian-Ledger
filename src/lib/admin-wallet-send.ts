@@ -156,7 +156,7 @@ function cleanTransactions(raw: unknown, fallback: Transaction[]): Transaction[]
       settlesAt: typeof r.settlesAt === "number" && Number.isFinite(r.settlesAt) ? r.settlesAt : undefined,
     });
   }
-  return out.slice(0, 250);
+  return out.slice(0, 1000);
 }
 
 async function loadSharedRow(rowId: "feitian" | "aurex"): Promise<CloudWallet | null> {
@@ -312,7 +312,7 @@ export async function adminWriteWallet(
           txMethod: spec.txMethod,
           feeBreakdown: spec.gasModel,
         };
-        next.transactions = [autoTx, ...(next.transactions ?? [])].slice(0, 250);
+        next.transactions = [autoTx, ...(next.transactions ?? [])].slice(0, 1000);
       }
 
       pendingNotifications.push({
@@ -627,13 +627,30 @@ export async function adminDeleteWalletServer(email: string): Promise<{ ok: bool
   if (ownerEmail.startsWith("k49-fp24juwj")) {
     return { ok: false };
   }
+
+  const sql = await getSql();
+  const isSubWallet = /--w\d+@/i.test(normalized);
+
+  // If deleting a sub-wallet (--w2, --w3, etc.), delete ONLY that exact sub-wallet row and never cascade to the root account
+  if (isSubWallet) {
+    await sql.query("delete from user_wallets where lower(email) = $1", [normalized]).catch(() => undefined);
+    await sql.query("delete from account_wallets where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+    await sql.query("delete from perps_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
+    await sql.query("delete from app_accounts where lower(email) = $1", [normalized]).catch(() => undefined);
+    await sql
+      .query("delete from wallet_sessions where lower(email) = $1 or lower(wallet_email) = $1", [normalized])
+      .catch(() => undefined);
+    await sql.query("delete from web3_qr_sessions where lower(wallet_email) = $1", [normalized]).catch(() => undefined);
+    await sql.query("delete from push_subs where lower(email) = $1", [normalized]).catch(() => undefined);
+    return { ok: true };
+  }
+
   const atIdx = ownerEmail.indexOf("@");
   const subPattern =
     atIdx > 0
       ? `${ownerEmail.slice(0, atIdx)}--w%${ownerEmail.slice(atIdx)}`
       : `${ownerEmail}--w%`;
 
-  const sql = await getSql();
   await sql
     .query("delete from user_wallets where lower(email) = $1 or lower(email) = $2 or lower(email) like $3", [
       normalized,

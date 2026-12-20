@@ -33,7 +33,8 @@ export function SendSettler() {
         }));
         saveCloudNow();
         for (const tx of local) {
-          if (!claimNotice(tx.hash)) continue;
+          const tag = `wallet-sent-${tx.hash || tx.id}`;
+          if (!claimNotice(tag)) continue;
           const coin = COIN_BY_ID[tx.coinId];
           const title = `Sent ${formatAmount(tx.amount, 6)} ${tx.symbol}`;
           const body = `${formatUsdFull(tx.usdValue)} · To ${shortAddress(tx.toAddress ?? "", 8, 6)}`;
@@ -43,7 +44,7 @@ export function SendSettler() {
               coinId: tx.coinId,
               symbol: tx.symbol,
               amount: tx.amount,
-              hash: tx.hash,
+              hash: tag,
               direction: "sent",
             },
             7000,
@@ -51,7 +52,7 @@ export function SendSettler() {
           showLocalWalletNotification({
             title,
             body,
-            tag: `feitian-sent-${tx.hash}`,
+            tag,
             url: "/wallet/activity",
           });
           if (!IS_STATIC_PAGES && email) {

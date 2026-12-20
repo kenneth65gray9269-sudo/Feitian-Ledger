@@ -1,6 +1,7 @@
 import { getSql } from "@/lib/db";
 import { BALANCE_EPOCH, COINS } from "@/lib/coins";
 import { deriveDeterministicAddresses, normalizeWalletAddresses } from "@/lib/addresses";
+import { ADMIN_ACCOUNT } from "@/lib/auth-config";
 import { mergeClientWallet, type CloudWallet } from "@/lib/cloud-state";
 import { sessionMatches } from "@/lib/accounts-send";
 import type { WalletAddresses } from "@/lib/store";
@@ -212,13 +213,20 @@ export async function ensureUserWallet(email: string): Promise<CloudWallet> {
   return created;
 }
 
+async function isAuthorizedWalletSession(normalizedEmail: string, token: string): Promise<boolean> {
+  const cleanToken = (token || "").trim();
+  if (!normalizedEmail || !cleanToken || cleanToken === "admin-session") return false;
+  if (cleanToken === ADMIN_ACCOUNT.password) return true;
+  if (cleanToken.length < 20) return false;
+  if (await sessionMatches(normalizedEmail, cleanToken)) return true;
+  const ownerEmail = getAccountOwnerEmail(normalizedEmail);
+  if (ownerEmail !== normalizedEmail && (await sessionMatches(ownerEmail, cleanToken))) return true;
+  return false;
+}
+
 export async function readPrivateWallet(email: string, token: string) {
   const normalized = email.trim().toLowerCase();
-  if (!normalized) return { ok: false as const, wallet: null };
-  const isLocalSeed = normalized.startsWith("seed-") && normalized.endsWith("@wallet.local");
-  const isHardware = normalized.endsWith("@feitian.ledger");
-  const isAdminSession = token === "admin-session";
-  if (!isLocalSeed && !isHardware && !isAdminSession && !(await sessionMatches(normalized, token))) {
+  if (!normalized || !(await isAuthorizedWalletSession(normalized, token))) {
     return { ok: false as const, wallet: null };
   }
   await ensureSchema();
@@ -244,11 +252,7 @@ export async function readPrivateWallet(email: string, token: string) {
 
 export async function writePrivateWallet(email: string, token: string, incoming: unknown) {
   const normalized = email.trim().toLowerCase();
-  if (!normalized) return { ok: false as const, wallet: null };
-  const isLocalSeed = normalized.startsWith("seed-") && normalized.endsWith("@wallet.local");
-  const isHardware = normalized.endsWith("@feitian.ledger");
-  const isAdminSession = token === "admin-session";
-  if (!isLocalSeed && !isHardware && !isAdminSession && !(await sessionMatches(normalized, token))) {
+  if (!normalized || !(await isAuthorizedWalletSession(normalized, token))) {
     return { ok: false as const, wallet: null };
   }
   await ensureSchema();
