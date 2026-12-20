@@ -1,4 +1,4 @@
-const CACHE = "feitian-ledger-v21";
+const CACHE = "feitian-ledger-v22";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -10,6 +10,7 @@ self.addEventListener("install", (event) => {
           "/manifest.webmanifest",
           "/favicon.png",
           "/apple-touch-icon.png",
+          "/apple-splash.png",
           "/icon-192.png",
           "/icon-512.png",
           "/icon-512-maskable.png",

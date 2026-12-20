@@ -42,14 +42,23 @@
 
 @layer base {
   :root {
-    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-top: 0px;
     --safe-bottom: env(safe-area-inset-bottom, 0px);
   }
 
+  @media all and (display-mode: standalone) {
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+  }
+
   @supports (-webkit-touch-callout: none) {
-    @media (max-width: 900px) {
-      :root {
-        --safe-top: max(env(safe-area-inset-top, 0px), 59px);
+    @media (max-width: 768px) {
+      input,
+      select,
+      textarea {
+        font-size: 16px !important;
       }
     }
   }

@@ -27,10 +27,10 @@ export function PwaRegister() {
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    const url = `/sw.js?v=21`;
+    const url = `/sw.js?v=22`;
     const onControllerChange = () => {
-      if (sessionStorage.getItem("feitian-sw-v21-reloaded") === "1") return;
-      sessionStorage.setItem("feitian-sw-v21-reloaded", "1");
+      if (sessionStorage.getItem("feitian-sw-v22-reloaded") === "1") return;
+      sessionStorage.setItem("feitian-sw-v22-reloaded", "1");
       window.location.reload();
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
